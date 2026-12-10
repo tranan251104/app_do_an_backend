@@ -2,77 +2,99 @@ package vn.anpay.backend.ai.service;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
-import vn.anpay.backend.ledger.entity.LedgerTransaction;
-import vn.anpay.backend.ledger.repository.LedgerTransactionRepository;
-import vn.anpay.backend.user.entity.User;
-import vn.anpay.backend.user.repository.UserRepository;
-import vn.anpay.backend.wallet.entity.Wallet;
+import vn.anpay.backend.transaction.service.TransactionService;
 import vn.anpay.backend.wallet.repository.WalletRepository;
 
-import java.time.Instant;
-import java.util.List;
+import java.text.NumberFormat;
+import java.text.Normalizer;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class FinancialAiService {
+    private static final Locale VIETNAMESE = Locale.forLanguageTag("vi-VN");
+    private static final DateTimeFormatter TRANSACTION_DATE =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", VIETNAMESE).withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+    private static final Pattern DIACRITICS = Pattern.compile("\\p{M}+");
+    private static final Pattern WORD_SEPARATOR = Pattern.compile("[^a-z0-9]+");
+    private static final int RECENT_TRANSACTION_LIMIT = 10;
+    private static final String NO_WALLET = "Ví của tài khoản đang đăng nhập chưa được thiết lập.";
 
     private final OpenAiClient openAiClient;
-    private final WalletRepository walletRepo;
-    private final LedgerTransactionRepository ledgerRepo;
-    private final UserRepository userRepo;
+    private final WalletRepository wallets;
+    private final TransactionService transactions;
 
-    public FinancialAiService(OpenAiClient openAiClient, WalletRepository walletRepo,
-                              LedgerTransactionRepository ledgerRepo, UserRepository userRepo) {
+    public FinancialAiService(OpenAiClient openAiClient, WalletRepository wallets,
+                              TransactionService transactions) {
         this.openAiClient = openAiClient;
-        this.walletRepo = walletRepo;
-        this.ledgerRepo = ledgerRepo;
-        this.userRepo = userRepo;
+        this.wallets = wallets;
+        this.transactions = transactions;
     }
 
     public String chat(UUID userId, String userMessage) {
-        User user = userRepo.findById(userId).orElse(null);
-        Wallet wallet = walletRepo.findByUserId(userId).orElse(null);
-
-        String context = buildFinancialContext(user, wallet);
-        
-        String systemInstruction = "Bạn là Trợ lý Ảo Tài chính của ví điện tử AnPay, tên là AnPay AI. " +
-                "Nhiệm vụ của bạn là giải đáp các thắc mắc về tài chính cá nhân, số dư, lịch sử giao dịch một cách thân thiện, ngắn gọn và chuyên nghiệp.\n\n" +
-                "Dưới đây là DỮ LIỆU TÀI CHÍNH THỰC TẾ của người dùng hiện tại tính đến thời điểm hiện hành:\n" +
-                context +
-                "\n\nHãy dùng các thông tin trên để trả lời câu hỏi của người dùng. Trả lời bằng tiếng Việt. Nếu họ hỏi những thứ ngoài dữ liệu này (ví dụ: giao dịch từ năm ngoái), hãy xin lỗi khéo léo. Tuyệt đối KHÔNG bịa đặt số tiền hay giao dịch.";
-
-        return openAiClient.generateContent(systemInstruction, userMessage);
+        String question = normalize(userMessage);
+        if (containsAny(question, "so du", "vi con bao nhieu", "tien trong vi", "con bao nhieu tien")) {
+            return wallets.findByUserId(userId)
+                    .map(wallet -> "Số dư khả dụng của ví đang đăng nhập là " + formatMoney(wallet.availableBalance) + ".")
+                    .orElse(NO_WALLET);
+        }
+        if (containsAny(question, "lich su", "giao dich gan day", "giao dich moi nhat", "giao dich vua qua", "liet ke giao dich")) {
+            return recentTransactions(userId);
+        }
+        if (containsAny(question, "ngan sach")) {
+            return openAiClient.generateContent(OpenAiClient.Topic.BUDGET);
+        }
+        if (containsAny(question, "tiet kiem")) {
+            return openAiClient.generateContent(OpenAiClient.Topic.SAVINGS);
+        }
+        if (containsAny(question, "quan ly chi tieu", "kiem soat chi tieu", "theo doi chi tieu")) {
+            return openAiClient.generateContent(OpenAiClient.Topic.SPENDING);
+        }
+        if (containsAny(question, "an toan giao dich", "lua dao", "bao mat tai khoan", "bao ve tai khoan")) {
+            return openAiClient.generateContent(OpenAiClient.Topic.SAFETY);
+        }
+        return "Bạn có thể hỏi số dư khả dụng, giao dịch gần đây của ví đang đăng nhập, "
+                + "hoặc chọn chủ đề lập ngân sách, tiết kiệm, quản lý chi tiêu hay an toàn giao dịch.";
     }
 
-    private String buildFinancialContext(User user, Wallet wallet) {
-        if (user == null || wallet == null) {
-            return "Tài khoản hoặc ví chưa được kích hoạt.";
+    private String recentTransactions(UUID userId) {
+        if (wallets.findByUserId(userId).isEmpty()) {
+            return NO_WALLET;
         }
-        
-        StringBuilder sb = new StringBuilder();
-        sb.append("- Tên khách hàng: ").append(user.fullName).append("\n");
-        sb.append("- Số dư khả dụng: ").append(wallet.availableBalance).append(" VND\n");
-        
-        // Fetch last 10 transactions
-        Instant fromAt = Instant.EPOCH;
-        Instant toAt = Instant.now();
-        List<LedgerTransaction> txs = ledgerRepo.searchForUser(
-                user.id, wallet.id, null, null, null, null,
-                fromAt, toAt, PageRequest.of(0, 10)).getContent();
+        var recent = transactions.list(userId, PageRequest.of(0, RECENT_TRANSACTION_LIMIT),
+                null, null, "COMPLETED", null, null, null).getContent();
+        if (recent.isEmpty()) {
+            return "Không có giao dịch hoàn tất nào trong khoảng lịch sử gần đây của ví đang đăng nhập.";
+        }
+        StringBuilder reply = new StringBuilder("Giao dịch hoàn tất gần đây của ví đang đăng nhập:");
+        for (var transaction : recent) {
+            reply.append("\n• ").append(TRANSACTION_DATE.format(transaction.createdAt()))
+                    .append(" · ").append(transaction.title())
+                    .append(" · ").append(formatMoney(transaction.amount()));
+        }
+        return reply.toString();
+    }
 
-        if (txs.isEmpty()) {
-            sb.append("- Lịch sử giao dịch: Chưa có giao dịch nào.\n");
-        } else {
-            sb.append("- Các giao dịch gần đây (mới nhất xếp trước):\n");
-            for (LedgerTransaction tx : txs) {
-                String direction = (tx.senderWalletId != null && tx.senderWalletId.equals(wallet.id)) ? "TRỪ TIỀN (Gửi đi)" : "CỘNG TIỀN (Nhận vào)";
-                String desc = (tx.description != null) ? tx.description : "Không có mô tả";
-                sb.append("  + [").append(tx.createdAt).append("] ")
-                  .append(direction).append(" - Số tiền: ").append(tx.amount).append(" VND ")
-                  .append("- Nội dung: ").append(desc).append(" ")
-                  .append("(Loại: ").append(tx.type).append(", Trạng thái: ").append(tx.status).append(")\n");
+    private static String normalize(String message) {
+        String decomposed = Normalizer.normalize(message.toLowerCase(Locale.ROOT).replace('đ', 'd'),
+                Normalizer.Form.NFD);
+        String withoutDiacritics = DIACRITICS.matcher(decomposed).replaceAll("");
+        return " " + WORD_SEPARATOR.matcher(withoutDiacritics).replaceAll(" ").trim() + " ";
+    }
+
+    private static boolean containsAny(String question, String... phrases) {
+        for (String phrase : phrases) {
+            if (question.contains(" " + phrase + " ")) {
+                return true;
             }
         }
-        return sb.toString();
+        return false;
+    }
+
+    private static String formatMoney(long amount) {
+        return NumberFormat.getIntegerInstance(VIETNAMESE).format(amount) + " VND";
     }
 }

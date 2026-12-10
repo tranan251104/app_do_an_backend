@@ -14,6 +14,9 @@ import vn.anpay.backend.common.exception.BusinessException;
 public class OpenAiClient {
     private static final Logger log = LoggerFactory.getLogger(OpenAiClient.class);
     private static final String URL = "https://api.openai.com/v1/responses";
+    private static final String INSTRUCTIONS = "Bạn là trợ lý AnPay. Trả lời bằng tiếng Việt, ngắn gọn, "
+            + "và chỉ giải thích kiến thức chung theo chủ đề được cung cấp. "
+            + "Không yêu cầu người dùng cung cấp thông tin tài khoản, mật khẩu, mã PIN hoặc OTP.";
     private final RestTemplate restTemplate;
     private final ObjectMapper mapper;
     private final String apiKey;
@@ -31,15 +34,28 @@ public class OpenAiClient {
         this.model = model;
     }
 
-    public String generateContent(String systemInstruction, String userMessage) {
+    enum Topic {
+        BUDGET("Hướng dẫn lập ngân sách cá nhân."),
+        SAVINGS("Hướng dẫn lập kế hoạch tiết kiệm cá nhân."),
+        SPENDING("Hướng dẫn theo dõi và quản lý chi tiêu cá nhân."),
+        SAFETY("Hướng dẫn nhận biết lừa đảo và giữ an toàn khi sử dụng ví điện tử.");
+
+        private final String question;
+
+        Topic(String question) {
+            this.question = question;
+        }
+    }
+
+    String generateContent(Topic topic) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new BusinessException("AI_NOT_CONFIGURED", "Tính năng AI chưa được cấu hình.", HttpStatus.SERVICE_UNAVAILABLE);
         }
         try {
             var body = mapper.createObjectNode();
             body.put("model", model);
-            body.put("instructions", systemInstruction);
-            body.put("input", userMessage);
+            body.put("instructions", INSTRUCTIONS);
+            body.put("input", topic.question);
             body.put("store", false);
             body.put("max_output_tokens", 1024);
             var headers = new HttpHeaders();
