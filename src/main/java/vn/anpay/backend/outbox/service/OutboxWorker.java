@@ -18,6 +18,7 @@ import vn.anpay.backend.notification.service.PushDeliveryService;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -30,6 +31,7 @@ public class OutboxWorker {
     private final OutboxRepository repo;
     private final OtpDeliveryService otp;
     private final JavaMailSender mail;
+    private final Optional<ResendEmailSender> resend;
     private final ObjectMapper mapper;
     private final PushDeliveryService pushDelivery;
     private final String fromAddress;
@@ -38,6 +40,7 @@ public class OutboxWorker {
             OutboxRepository repo,
             OtpDeliveryService otp,
             JavaMailSender mail,
+            Optional<ResendEmailSender> resend,
             ObjectMapper mapper,
             PushDeliveryService pushDelivery,
             @Value("${app.mail.from:}") String fromAddress
@@ -45,6 +48,7 @@ public class OutboxWorker {
         this.repo = repo;
         this.otp = otp;
         this.mail = mail;
+        this.resend = resend;
         this.mapper = mapper;
         this.pushDelivery = pushDelivery;
         this.fromAddress = fromAddress;
@@ -56,7 +60,7 @@ public class OutboxWorker {
         for (var event : repo.lockPendingBatch(Instant.now())) {
             try {
                 switch (event.eventType) {
-                    case "SEND_OTP_EMAIL" -> sendOtpEmail(event.payload);
+                    case "SEND_OTP_EMAIL" -> sendOtpEmail(event.id, event.payload);
                     case "SEND_OTP_FCM_DEMO" -> sendDemoTransferOtp(event.payload);
                     case "SEND_PUSH_NOTIFICATION" -> sendPushNotification(event.payload);
                     // Legacy domain events created by older service code had no consumer.
@@ -142,7 +146,7 @@ public class OutboxWorker {
         });
     }
 
-    private void sendOtpEmail(String payload) throws Exception {
+    private void sendOtpEmail(UUID eventId, String payload) throws Exception {
         JsonNode node = mapper.readTree(payload);
         UUID challengeId = UUID.fromString(requiredText(node, "challengeId"));
         String to = requiredText(node, "email").trim();
@@ -185,19 +189,22 @@ public class OutboxWorker {
                     + "Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai.";
         }
 
-        var message = new SimpleMailMessage();
-        if (fromAddress != null && !fromAddress.isBlank()) {
-            message.setFrom(fromAddress.trim());
-        }
-        message.setTo(to);
-        message.setSubject(subject);
-        message.setText(text);
-
         log.info(
                 "[OTP_MAIL] Sending OTP email challengeId={} purpose={} to={}",
                 challengeId, purpose, maskEmail(to)
         );
-        mail.send(message);
+        if (resend.isPresent()) {
+            resend.get().send(eventId, to, subject, text);
+        } else {
+            var message = new SimpleMailMessage();
+            if (fromAddress != null && !fromAddress.isBlank()) {
+                message.setFrom(fromAddress.trim());
+            }
+            message.setTo(to);
+            message.setSubject(subject);
+            message.setText(text);
+            mail.send(message);
+        }
         // Do not delete the delivery copy until PROCESSED has committed. A DB
         // rollback must leave the code available for retry (SMTP may redeliver).
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

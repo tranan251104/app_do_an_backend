@@ -95,6 +95,10 @@ app:
   mail:
     # Optional. If blank, the SMTP account is used as the sender.
     from: ${MAIL_FROM:}
+    transport: ${MAIL_TRANSPORT:smtp}
+    resend:
+      api-key: ${RESEND_API_KEY:}
+      from: ${RESEND_FROM:}
   money:
     transfer-min: 10000
     transfer-max: 50000000
