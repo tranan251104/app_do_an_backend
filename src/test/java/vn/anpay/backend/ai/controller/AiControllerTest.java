@@ -42,12 +42,24 @@ class AiControllerTest {
 
     @Test
     void resolvesActualCurrentUserPrincipal() throws Exception {
-        when(service.chat(userId, "Số dư?")).thenReturn("100 VND");
+        String message = "Số dư của tài khoản " + UUID.randomUUID() + "?";
+        when(service.chat(userId, message)).thenReturn("100 VND");
         mvc.perform(post("/api/v1/ai/chat").contentType("application/json")
-                        .content("{\"message\":\"Số dư?\"}"))
+                        .content("{\"message\":\"" + message + "\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true))
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.data.reply").value("100 VND"));
-        verify(service).chat(userId, "Số dư?");
+        verify(service).chat(userId, message);
+    }
+
+    @Test
+    void malformedBodyProducesGenericErrorWithoutCallingService() throws Exception {
+        mvc.perform(post("/api/v1/ai/chat").contentType("application/json")
+                        .content("{\"message\":\"private test content\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.error.message").value("Tin nhắn không đúng định dạng."));
+        verifyNoInteractions(service);
     }
 
     @Test

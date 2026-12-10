@@ -6,6 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.*;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.ObjectMapper;
@@ -14,6 +15,7 @@ import vn.anpay.backend.common.exception.BusinessException;
 import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -29,29 +31,36 @@ class OpenAiClientTest {
     }
 
     @Test
-    void sendsResponsesRequestAndReadsAllTextParts() {
+    void sendsOnlyTheFixedTopicAndReadsAllTextParts() {
+        var wallets = mock(vn.anpay.backend.wallet.repository.WalletRepository.class);
+        var transactions = mock(vn.anpay.backend.transaction.service.TransactionService.class);
+        var service = new FinancialAiService(client, wallets, transactions);
         server.expect(requestTo("https://api.openai.com/v1/responses"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer test-key"))
                 .andExpect(content().json("""
-                        {"model":"gpt-4.1-mini","instructions":"context","input":"question",
+                        {"model":"gpt-4.1-mini",
+                         "instructions":"Bạn là trợ lý AnPay. Trả lời bằng tiếng Việt, ngắn gọn, và chỉ giải thích kiến thức chung theo chủ đề được cung cấp. Không yêu cầu người dùng cung cấp thông tin tài khoản, mật khẩu, mã PIN hoặc OTP.",
+                         "input":"Hướng dẫn lập ngân sách cá nhân.",
                          "store":false,"max_output_tokens":1024}
-                        """))
+                        """, JsonCompareMode.STRICT))
                 .andRespond(withSuccess("""
                         {"status":"completed","output":[
                           {"type":"reasoning","summary":[]},
                           {"type":"message","content":[
-                            {"type":"output_text","text":"Số dư:"},
-                            {"type":"output_text","text":"100 VND"}]}]}
+                            {"type":"output_text","text":"Chia ngân sách theo mục."},
+                            {"type":"output_text","text":"Theo dõi đều đặn."}]}]}
                         """, MediaType.APPLICATION_JSON));
-        assertThat(client.generateContent("context", "question")).isEqualTo("Số dư:\n100 VND");
+        assertThat(service.chat(java.util.UUID.randomUUID(), "Lập ngân sách, email thử nghiệm demo@example.test"))
+                .isEqualTo("Chia ngân sách theo mục.\nTheo dõi đều đặn.");
+        verifyNoInteractions(wallets, transactions);
         server.verify();
     }
 
     @Test
     void missingKeyDoesNotMakeHttpRequest() {
         var unconfigured = new OpenAiClient(new ObjectMapper(), " ", "gpt-4.1-mini");
-        assertThatThrownBy(() -> unconfigured.generateContent("context", "question"))
+        assertThatThrownBy(() -> unconfigured.generateContent(OpenAiClient.Topic.BUDGET))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.code()).isEqualTo("AI_NOT_CONFIGURED");
                     assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
@@ -63,7 +72,7 @@ class OpenAiClientTest {
     void upstreamErrorsAreNotSuccessfulReplies(int status) {
         server.expect(anything()).andRespond(withStatus(HttpStatus.valueOf(status))
                 .body("sensitive upstream error"));
-        assertThatThrownBy(() -> client.generateContent("context", "question"))
+        assertThatThrownBy(() -> client.generateContent(OpenAiClient.Topic.BUDGET))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.code()).isEqualTo(status == 429 ? "AI_RATE_LIMITED" : "AI_UPSTREAM_ERROR");
                     assertThat(e.getMessage()).doesNotContain("sensitive");
@@ -77,7 +86,7 @@ class OpenAiClientTest {
             "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"No\"}]}]}"})
     void invalidIncompleteOrRefusedResponseIsAnError(String response) {
         server.expect(anything()).andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> client.generateContent("context", "question"))
+        assertThatThrownBy(() -> client.generateContent(OpenAiClient.Topic.BUDGET))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.code()).isEqualTo("AI_INVALID_RESPONSE"));
         server.verify();
@@ -86,7 +95,7 @@ class OpenAiClientTest {
     @Test
     void connectionFailureIsAnError() {
         server.expect(anything()).andRespond(withException(new IOException("connection timed out")));
-        assertThatThrownBy(() -> client.generateContent("context", "question"))
+        assertThatThrownBy(() -> client.generateContent(OpenAiClient.Topic.BUDGET))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.code()).isEqualTo("AI_CONNECTION_ERROR"));
         server.verify();
