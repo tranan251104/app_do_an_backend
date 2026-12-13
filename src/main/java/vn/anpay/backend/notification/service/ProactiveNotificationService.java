@@ -7,14 +7,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.anpay.backend.notification.entity.Notification;
 import vn.anpay.backend.notification.repository.NotificationRepository;
+import vn.anpay.backend.user.repository.UserRepository;
 
 import java.time.*;
 import java.util.List;
+import java.util.SplittableRandom;
 import java.util.UUID;
 
 @Service
 public class ProactiveNotificationService {
     private static final Logger log = LoggerFactory.getLogger(ProactiveNotificationService.class);
+    private static final LocalTime AFTERNOON_START = LocalTime.of(16, 0);
 
     private static final List<Template> TEMPLATES = List.of(
             new Template(
@@ -76,39 +79,64 @@ public class ProactiveNotificationService {
                     null,
                     null,
                     3
+            ),
+            new Template(
+                    "PROACTIVE_QR_CHECK", "NEWS", "Kiểm tra thông tin khi quét QR",
+                    "Xem lại tên người nhận và số tiền trên AnPay trước khi xác nhận thanh toán.",
+                    "NORMAL", "OPEN_QR", null, 7
+            ),
+            new Template(
+                    "PROACTIVE_TRANSFER_CHECK", "NEWS", "Xem lại người nhận trước khi chuyển tiền",
+                    "Đối chiếu tên người nhận và số tiền trên màn hình xác nhận để tránh chuyển nhầm.",
+                    "NORMAL", "OPEN_TRANSFER", null, 7
+            ),
+            new Template(
+                    "PROACTIVE_TOPUP_CHECK", "NEWS", "Nạp điện thoại đúng số",
+                    "Kiểm tra lại số điện thoại và mệnh giá trước khi xác nhận nạp trên AnPay.",
+                    "NORMAL", "OPEN_MOBILE_TOPUP", null, 7
+            ),
+            new Template(
+                    "PROACTIVE_SUPPORT_TIP", "MY", "Cẩn thận với cuộc gọi giả danh hỗ trợ",
+                    "Khi cần trợ giúp về ví, hãy mở AnPay và kiểm tra kênh hỗ trợ chính thức.",
+                    "NORMAL", null, null, 7
             )
     );
 
     private final NotificationRepository repository;
     private final NotificationPushQueue pushQueue;
+    private final UserRepository users;
     private final ZoneId zoneId;
 
     public ProactiveNotificationService(
             NotificationRepository repository,
             NotificationPushQueue pushQueue,
+            UserRepository users,
             @Value("${app.notification.proactive.zone:Asia/Ho_Chi_Minh}") String zone
     ) {
         this.repository = repository;
         this.pushQueue = pushQueue;
+        this.users = users;
         this.zoneId = ZoneId.of(zone);
     }
 
-    /**
-     * Creates at most one proactive notification per user per local calendar day.
-     * Template selection is deterministic for user + date, which makes retries safe and predictable.
-     */
     @Transactional
-    public boolean sendDailyForUser(UUID userId) {
-        LocalDate today = LocalDate.now(zoneId);
-        Instant from = today.atStartOfDay(zoneId).toInstant();
-        Instant to = today.plusDays(1).atStartOfDay(zoneId).toInstant();
+    public boolean sendForSlot(UUID userId, Instant runStartedAt) {
+        ZonedDateTime localRun = runStartedAt.atZone(zoneId);
+        LocalDate date = localRun.toLocalDate();
+        Instant afternoonStart = date.atTime(AFTERNOON_START).atZone(zoneId).toInstant();
+        boolean afternoon = !runStartedAt.isBefore(afternoonStart);
+        Instant from = afternoon ? afternoonStart : date.atStartOfDay(zoneId).toInstant();
+        Instant to = afternoon ? date.plusDays(1).atStartOfDay(zoneId).toInstant() : afternoonStart;
 
-        if (repository.countProactiveForUserBetween(userId, from, to) > 0) {
+        // Serialize the check and insert across backend instances for the same user.
+        var user = users.lockById(userId);
+        if (user.isEmpty() || !"ACTIVE".equals(user.get().status)
+                || repository.countProactiveForUserBetween(userId, from, to) > 0) {
             return false;
         }
 
-        Template template = selectTemplate(userId, today);
-        Instant expiresAt = Instant.now().plus(Duration.ofDays(template.expiresAfterDays()));
+        Template template = selectTemplate(userId, date, afternoon);
+        Instant expiresAt = runStartedAt.plus(Duration.ofDays(template.expiresAfterDays()));
         Notification notification = Notification.proactive(
                 userId,
                 template.type(),
@@ -121,6 +149,7 @@ public class ProactiveNotificationService {
                 expiresAt
         );
 
+        notification.createdAt = runStartedAt;
         notification = repository.save(notification);
         pushQueue.enqueue(notification);
         log.info(
@@ -133,9 +162,12 @@ public class ProactiveNotificationService {
         return true;
     }
 
-    private Template selectTemplate(UUID userId, LocalDate date) {
-        int seed = 31 * userId.hashCode() + date.hashCode();
-        int index = Math.floorMod(seed, TEMPLATES.size());
+    private Template selectTemplate(UUID userId, LocalDate date, boolean afternoon) {
+        long seed = userId.getMostSignificantBits() ^ userId.getLeastSignificantBits() ^ date.toEpochDay();
+        var random = new SplittableRandom(seed);
+        int size = TEMPLATES.size();
+        int morningIndex = random.nextInt(size);
+        int index = afternoon ? (morningIndex + 1 + random.nextInt(size - 1)) % size : morningIndex;
         return TEMPLATES.get(index);
     }
 

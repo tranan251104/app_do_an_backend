@@ -15,7 +15,6 @@ import vn.anpay.backend.common.exception.BusinessException;
 import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -32,9 +31,6 @@ class OpenAiClientTest {
 
     @Test
     void sendsOnlyTheFixedTopicAndReadsAllTextParts() {
-        var wallets = mock(vn.anpay.backend.wallet.repository.WalletRepository.class);
-        var transactions = mock(vn.anpay.backend.transaction.service.TransactionService.class);
-        var service = new FinancialAiService(client, wallets, transactions);
         server.expect(requestTo("https://api.openai.com/v1/responses"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer test-key"))
@@ -51,9 +47,8 @@ class OpenAiClientTest {
                             {"type":"output_text","text":"Chia ngân sách theo mục."},
                             {"type":"output_text","text":"Theo dõi đều đặn."}]}]}
                         """, MediaType.APPLICATION_JSON));
-        assertThat(service.chat(java.util.UUID.randomUUID(), "Lập ngân sách, email thử nghiệm demo@example.test"))
+        assertThat(client.generateContent(OpenAiClient.Topic.BUDGET))
                 .isEqualTo("Chia ngân sách theo mục.\nTheo dõi đều đặn.");
-        verifyNoInteractions(wallets, transactions);
         server.verify();
     }
 

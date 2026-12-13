@@ -25,6 +25,9 @@ import java.util.*;
     public String address;
     @Column(name="status",nullable=false)
     public String status;
+
+    @Column(name = "active_session_id")
+    public UUID activeSessionId;
     @Column(name="email_verified",nullable=false)
     public boolean emailVerified;
     @Column(name="phone_verified",nullable=false)

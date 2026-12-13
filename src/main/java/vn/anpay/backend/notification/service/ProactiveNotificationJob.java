@@ -7,6 +7,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import vn.anpay.backend.user.repository.UserRepository;
 
+import java.time.Instant;
+
 @Component
 @ConditionalOnProperty(
         name = "app.notification.proactive.enabled",
@@ -24,20 +26,17 @@ public class ProactiveNotificationJob {
         this.proactive = proactive;
     }
 
-    /**
-     * Two daily opportunities make local/demo environments more forgiving when the backend is not
-     * running all day. ProactiveNotificationService still enforces a maximum of one per user/day.
-     */
     @Scheduled(
-            cron = "${app.notification.proactive.cron:0 0 9,18 * * *}",
+            cron = "${app.notification.proactive.cron:0 0 9,16 * * *}",
             zone = "${app.notification.proactive.zone:Asia/Ho_Chi_Minh}"
     )
     public void createDailyNotifications() {
+        Instant runStartedAt = Instant.now();
         var activeUsers = users.findAllByStatus("ACTIVE");
         int created = 0;
         for (var user : activeUsers) {
             try {
-                if (proactive.sendDailyForUser(user.id)) {
+                if (proactive.sendForSlot(user.id, runStartedAt)) {
                     created++;
                 }
             } catch (RuntimeException ex) {

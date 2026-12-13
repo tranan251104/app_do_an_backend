@@ -10,6 +10,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import vn.anpay.backend.common.api.RequestLoggingFilter;
+import vn.anpay.backend.user.repository.UserRepository;
 import java.io.IOException;
 import java.util.*;
 
@@ -17,16 +18,21 @@ import java.util.*;
 public class AuthenticationFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(AuthenticationFilter.class);
     private final JwtService jwt;
-    public AuthenticationFilter(JwtService jwt) {
+    private final UserRepository users;
+    public AuthenticationFilter(JwtService jwt, UserRepository users) {
         this.jwt=jwt;
+        this.users=users;
 
     }
     protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)throws ServletException,IOException {
         String h=req.getHeader("Authorization");
         if(h!=null&&h.startsWith("Bearer ")) try {
             var c=jwt.verify(h.substring(7));
-            if("access".equals(c.getStringClaim("token_type"))) {
-                var p=new CurrentUser(UUID.fromString(c.getSubject()));
+            String sid = c.getStringClaim("sid");
+            UUID userId = UUID.fromString(c.getSubject());
+            if ("access".equals(c.getStringClaim("token_type")) && sid != null
+                    && users.existsByIdAndActiveSessionIdAndStatus(userId, UUID.fromString(sid), "ACTIVE")) {
+                var p=new CurrentUser(userId);
                 var a=new UsernamePasswordAuthenticationToken(p,null,List.of(new SimpleGrantedAuthority("ROLE_USER")));
                 SecurityContextHolder.getContext().setAuthentication(a);
                 req.setAttribute(RequestLoggingFilter.AUTHENTICATED_USER_ATTRIBUTE, c.getSubject());

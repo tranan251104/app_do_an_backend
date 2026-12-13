@@ -54,7 +54,7 @@ app:
   notification:
     proactive:
       enabled: ${PROACTIVE_NOTIFICATIONS_ENABLED:true}
-      cron: ${PROACTIVE_NOTIFICATIONS_CRON:0 0 9,18 * * *}
+      cron: ${PROACTIVE_NOTIFICATIONS_CRON:0 0 9,16 * * *}
       zone: ${PROACTIVE_NOTIFICATIONS_ZONE:Asia/Ho_Chi_Minh}
 
   push:

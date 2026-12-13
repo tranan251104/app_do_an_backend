@@ -20,6 +20,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     boolean existsByPhone(String phone);
     boolean existsByPhoneNormalized(String phoneNormalized);
     List<User> findAllByStatus(String status);
+    boolean existsByIdAndActiveSessionIdAndStatus(UUID id, UUID activeSessionId, String status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.id = :id")
