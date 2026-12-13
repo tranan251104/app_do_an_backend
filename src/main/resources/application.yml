@@ -120,8 +120,8 @@ app:
     proactive:
       # Controlled, non-AI engagement notifications. Transaction/security events remain event-driven.
       enabled: ${PROACTIVE_NOTIFICATIONS_ENABLED:true}
-      # Try at 09:00 and 18:00; the service still limits each user to one proactive item per day.
-      cron: ${PROACTIVE_NOTIFICATIONS_CRON:0 0 9,18 * * *}
+      # One notification per user before 16:00 and one from 16:00 onward, in the configured zone.
+      cron: ${PROACTIVE_NOTIFICATIONS_CRON:0 0 9,16 * * *}
       zone: ${PROACTIVE_NOTIFICATIONS_ZONE:Asia/Ho_Chi_Minh}
   push:
     fcm:

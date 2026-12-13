@@ -113,31 +113,39 @@ public class AuthService {
         // Wallet creation is intentionally deferred until the onboarding step.
         // The short-lived access token returned here authorizes the user to claim
         // a beautiful account number or ask the backend for a random one.
-        return tokens(u.id,null,null);
+        return startSession(u, null);
 
     }
+    @Transactional
     public AuthResponse login(LoginRequest r) {
         String id=r.identifier().trim();
         var u=(id.contains("@")?users.findByEmailIgnoreCase(id.toLowerCase(Locale.ROOT)):users.findByPhoneNormalized(phoneNumbers.normalize(id))).orElse(null);
         if(u==null||!passwords.matches(r.password(),u.passwordHash)) throw new BusinessException("INVALID_CREDENTIALS","Thông tin đăng nhập không hợp lệ",HttpStatus.UNAUTHORIZED);
         if(!"ACTIVE".equals(u.status)) throw new BusinessException("ACCOUNT_UNAVAILABLE","Tài khoản không khả dụng",HttpStatus.FORBIDDEN);
-        return tokens(u.id,null,r.deviceId());
+        return issueSession(u.id, r.deviceId());
 
     }
     @Transactional
     public AuthResponse refresh(RefreshRequest r) {
         String h=hash(r.refreshToken());
+        var user = refreshRepo.findUserIdByTokenHash(h).flatMap(users::lockById)
+                .orElseThrow(AuthService::invalidSession);
         var old=refreshRepo.findByTokenHash(h).orElse(null);
-        if(old==null) throw new BusinessException("INVALID_REFRESH_TOKEN","Refresh token không hợp lệ",HttpStatus.UNAUTHORIZED);
+        if (old == null || !"ACTIVE".equals(user.status) || user.activeSessionId == null) {
+            throw invalidSession();
+        }
+        if (!old.familyId.equals(user.activeSessionId)) {
+            throw new BusinessException("SESSION_REPLACED",
+                    "Tài khoản của bạn đã được đăng nhập trên thiết bị khác.", HttpStatus.UNAUTHORIZED);
+        }
         if(old.revokedAt!=null) {
-            refreshRepo.revokeFamily(old.familyId,Instant.now());
             throw new BusinessException("REFRESH_TOKEN_REUSE","Phiên đăng nhập đã bị thu hồi",HttpStatus.UNAUTHORIZED);
 
         }
         if(old.expiresAt.isBefore(Instant.now())) throw new BusinessException("REFRESH_TOKEN_EXPIRED","Phiên đăng nhập đã hết hạn",HttpStatus.UNAUTHORIZED);
         old.revokedAt=Instant.now();
         refreshRepo.save(old);
-        return tokens(old.userId,old.familyId,r.deviceId());
+        return tokens(old.userId, old.familyId, old.deviceId);
 
     }
     @Transactional
@@ -171,11 +179,12 @@ public class AuthService {
         String key="pwdreset:"+hash(r.resetToken());
         String uid=redis.opsForValue().get(key);
         if(uid==null)throw new BusinessException("RESET_TOKEN_INVALID","Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn",HttpStatus.BAD_REQUEST);
-        var u=users.findById(UUID.fromString(uid)).orElseThrow();
+        var u=users.lockById(UUID.fromString(uid)).orElseThrow();
         u.passwordHash=passwords.encode(r.newPassword());
         u.updatedAt=Instant.now();
         redis.delete(key);
-        refreshRepo.findAll().stream().filter(t->t.userId.equals(u.id)&&t.revokedAt==null).forEach(t->t.revokedAt=Instant.now());
+        u.activeSessionId = null;
+        refreshRepo.revokeUserTokens(u.id, Instant.now());
 
     }
     @Transactional
@@ -193,23 +202,40 @@ public class AuthService {
     }
     @Transactional
     public void logout(String refreshToken) {
-        if(refreshToken==null)return;
-        refreshRepo.findByTokenHash(hash(refreshToken)).ifPresent(t-> {
-            t.revokedAt=Instant.now();refreshRepo.save(t);
+        if (refreshToken == null) return;
+        String tokenHash = hash(refreshToken);
+        refreshRepo.findUserIdByTokenHash(tokenHash).flatMap(users::lockById).ifPresent(user -> {
+            refreshRepo.findByTokenHash(tokenHash).filter(token ->
+                    token.revokedAt == null && token.familyId.equals(user.activeSessionId)).ifPresent(token -> {
+                user.activeSessionId = null;
+                refreshRepo.revokeFamily(token.familyId, Instant.now());
+            });
         });
 
     }
     private AuthResponse tokens(UUID uid,UUID family,String device) {
-        String access=jwt.issueAccess(uid);
+        String access=jwt.issueAccess(uid, family);
         String raw=randomToken();
-        UUID f=family==null?UUID.randomUUID():family;
-        refreshRepo.save(new RefreshToken(uid,f,hash(raw),Instant.now().plus(Duration.ofDays(refreshDays)),device));
+        refreshRepo.save(new RefreshToken(uid,family,hash(raw),Instant.now().plus(Duration.ofDays(refreshDays)),device));
         return new AuthResponse(access,raw,"Bearer",900);
 
     }
     @Transactional
     public AuthResponse issueSession(UUID userId,String deviceId) {
-        return tokens(userId,null,deviceId);
+        return startSession(users.lockById(userId).orElseThrow(AuthService::invalidSession), deviceId);
+    }
+
+    private AuthResponse startSession(User user, String deviceId) {
+        if (!"ACTIVE".equals(user.status)) {
+            throw new BusinessException("ACCOUNT_UNAVAILABLE", "Tài khoản không khả dụng", HttpStatus.FORBIDDEN);
+        }
+        refreshRepo.revokeUserTokens(user.id, Instant.now());
+        user.activeSessionId = UUID.randomUUID();
+        return tokens(user.id, user.activeSessionId, norm(deviceId));
+    }
+
+    private static BusinessException invalidSession() {
+        return new BusinessException("INVALID_REFRESH_TOKEN", "Phiên đăng nhập không còn hiệu lực", HttpStatus.UNAUTHORIZED);
 
     }
     private String randomToken() {

@@ -19,14 +19,20 @@ public class JwtService {
         this.accessMinutes=accessMinutes;
 
     }
-    public String issueAccess(UUID userId) {
-        return issue(userId,"access",Duration.ofMinutes(accessMinutes),List.of("USER"));
+    public String issueAccess(UUID userId, UUID sessionId) {
+        return issue(userId, "access", Duration.ofMinutes(accessMinutes), List.of("USER"), sessionId);
 
     }
     public String issue(UUID userId,String type,Duration ttl,List<String> roles) {
+        return issue(userId, type, ttl, roles, null);
+    }
+
+    private String issue(UUID userId, String type, Duration ttl, List<String> roles, UUID sessionId) {
         try {
             Instant now=Instant.now();
-            JWTClaimsSet claims=new JWTClaimsSet.Builder().subject(userId.toString()).claim("roles",roles).claim("token_type",type) .issueTime(Date.from(now)).expirationTime(Date.from(now.plus(ttl))).jwtID(UUID.randomUUID().toString()).build();
+            JWTClaimsSet claims=new JWTClaimsSet.Builder().subject(userId.toString()).claim("roles",roles).claim("token_type",type)
+                    .claim("sid", sessionId == null ? null : sessionId.toString())
+                    .issueTime(Date.from(now)).expirationTime(Date.from(now.plus(ttl))).jwtID(UUID.randomUUID().toString()).build();
             SignedJWT jwt=new SignedJWT(new JWSHeader(JWSAlgorithm.HS256),claims);
             jwt.sign(new MACSigner(secret));
             return jwt.serialize();
