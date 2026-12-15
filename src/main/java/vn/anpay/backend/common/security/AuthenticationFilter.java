@@ -29,14 +29,19 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         if(h!=null&&h.startsWith("Bearer ")) try {
             var c=jwt.verify(h.substring(7));
             String sid = c.getStringClaim("sid");
-            UUID userId = UUID.fromString(c.getSubject());
-            if ("access".equals(c.getStringClaim("token_type")) && sid != null
-                    && users.existsByIdAndActiveSessionIdAndStatus(userId, UUID.fromString(sid), "ACTIVE")) {
-                var p=new CurrentUser(userId);
-                var a=new UsernamePasswordAuthenticationToken(p,null,List.of(new SimpleGrantedAuthority("ROLE_USER")));
-                SecurityContextHolder.getContext().setAuthentication(a);
-                req.setAttribute(RequestLoggingFilter.AUTHENTICATED_USER_ATTRIBUTE, c.getSubject());
-
+            if ("access".equals(c.getStringClaim("token_type")) && sid != null) {
+                UUID userId = UUID.fromString(c.getSubject());
+                UUID sessionId = UUID.fromString(sid);
+                boolean active = extendsSession(req)
+                        ? users.extendSessionDeadline(userId, sessionId, UserRepository.SESSION_IDLE_MINUTES) == 1
+                        : users.isSessionActive(userId, sessionId);
+                if (active) {
+                    var principal = new CurrentUser(userId, sessionId);
+                    var authentication = new UsernamePasswordAuthenticationToken(
+                            principal, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                    req.setAttribute(RequestLoggingFilter.AUTHENTICATED_USER_ATTRIBUTE, c.getSubject());
+                }
             }
 
         } catch(Exception exception) {
@@ -46,6 +51,16 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         }
         chain.doFilter(req,res);
 
+    }
+
+    private static boolean extendsSession(HttpServletRequest request) {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        // Flutter polls GET /me while the app is open. Push registration also runs automatically.
+        boolean sessionCheck = "GET".equals(request.getMethod()) && "/api/v1/me".equals(path);
+        return path.startsWith("/api/v1/")
+                && !sessionCheck
+                && !path.startsWith("/api/v1/auth/")
+                && !path.startsWith("/api/v1/push/");
     }
 
 }

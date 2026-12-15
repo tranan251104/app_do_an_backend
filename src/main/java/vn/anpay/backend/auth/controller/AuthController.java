@@ -1,14 +1,16 @@
 package vn.anpay.backend.auth.controller;
 
 import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import vn.anpay.backend.auth.dto.*;
 import vn.anpay.backend.auth.service.AuthService;
 import vn.anpay.backend.auth.service.DemoPhoneOtpAuthService;
 import vn.anpay.backend.auth.service.EmailOtpAuthService;
 import vn.anpay.backend.auth.service.PhoneAuthService;
-import vn.anpay.backend.common.security.SecurityUtil;
 import vn.anpay.backend.common.api.ApiResponse;
+import vn.anpay.backend.common.security.CurrentUser;
+import vn.anpay.backend.common.security.SecurityUtil;
 
 @RestController @RequestMapping("/api/v1/auth") public class AuthController {
     private final AuthService service;
@@ -81,8 +83,10 @@ import vn.anpay.backend.common.api.ApiResponse;
         return ApiResponse.ok(null);
 
     }
-    @PostMapping("/logout") ApiResponse<Void> logout(@RequestBody(required=false) RefreshRequest r) {
-        service.logout(r==null?null:r.refreshToken());
+    @PostMapping("/logout")
+    ApiResponse<Void> logout(@AuthenticationPrincipal CurrentUser user,
+                             @RequestBody(required = false) RefreshRequest request) {
+        service.logout(user, request == null ? null : request.refreshToken());
         return ApiResponse.ok(null);
 
     }
