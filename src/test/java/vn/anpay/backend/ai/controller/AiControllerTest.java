@@ -32,7 +32,7 @@ class AiControllerTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(new CurrentUser(userId), null, List.of()));
+                new UsernamePasswordAuthenticationToken(new CurrentUser(userId, UUID.randomUUID()), null, List.of()));
     }
 
     @AfterEach

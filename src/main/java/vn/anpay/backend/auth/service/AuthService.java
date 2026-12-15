@@ -12,6 +12,7 @@ import vn.anpay.backend.auth.firebase.FirebasePhoneIdentity;
 import vn.anpay.backend.auth.firebase.FirebasePhoneTokenVerifier;
 import vn.anpay.backend.auth.repository.RefreshTokenRepository;
 import vn.anpay.backend.common.exception.BusinessException;
+import vn.anpay.backend.common.security.CurrentUser;
 import vn.anpay.backend.common.security.JwtService;
 import vn.anpay.backend.otp.repository.OtpRepository;
 import vn.anpay.backend.otp.service.OtpService;
@@ -138,6 +139,10 @@ public class AuthService {
             throw new BusinessException("SESSION_REPLACED",
                     "Tài khoản của bạn đã được đăng nhập trên thiết bị khác.", HttpStatus.UNAUTHORIZED);
         }
+        if (!users.isSessionActive(user.id, user.activeSessionId)) {
+            throw new BusinessException("SESSION_IDLE_TIMEOUT",
+                    "Phiên đăng nhập đã hết hạn do không hoạt động.", HttpStatus.UNAUTHORIZED);
+        }
         if(old.revokedAt!=null) {
             throw new BusinessException("REFRESH_TOKEN_REUSE","Phiên đăng nhập đã bị thu hồi",HttpStatus.UNAUTHORIZED);
 
@@ -183,7 +188,7 @@ public class AuthService {
         u.passwordHash=passwords.encode(r.newPassword());
         u.updatedAt=Instant.now();
         redis.delete(key);
-        u.activeSessionId = null;
+        clearSession(u, u.activeSessionId);
         refreshRepo.revokeUserTokens(u.id, Instant.now());
 
     }
@@ -201,17 +206,32 @@ public class AuthService {
 
     }
     @Transactional
-    public void logout(String refreshToken) {
-        if (refreshToken == null) return;
+    public void logout(CurrentUser principal, String refreshToken) {
+        if (principal != null) {
+            users.lockById(principal.userId())
+                    .ifPresent(user -> revokeSession(user, principal.sessionId()));
+            return;
+        }
+        if (refreshToken == null || refreshToken.isBlank()) return;
         String tokenHash = hash(refreshToken);
-        refreshRepo.findUserIdByTokenHash(tokenHash).flatMap(users::lockById).ifPresent(user -> {
-            refreshRepo.findByTokenHash(tokenHash).filter(token ->
-                    token.revokedAt == null && token.familyId.equals(user.activeSessionId)).ifPresent(token -> {
-                user.activeSessionId = null;
-                refreshRepo.revokeFamily(token.familyId, Instant.now());
-            });
-        });
+        refreshRepo.findUserIdByTokenHash(tokenHash).flatMap(users::lockById).ifPresent(user ->
+                refreshRepo.findByTokenHash(tokenHash)
+                        .filter(token -> token.revokedAt == null && token.expiresAt.isAfter(Instant.now()))
+                        .ifPresent(token -> revokeSession(user, token.familyId)));
 
+    }
+
+    private void revokeSession(User user, UUID sessionId) {
+        if (clearSession(user, sessionId)) {
+            refreshRepo.revokeFamily(sessionId, Instant.now());
+        }
+    }
+
+    private boolean clearSession(User user, UUID sessionId) {
+        if (sessionId == null || !sessionId.equals(user.activeSessionId)) return false;
+        user.activeSessionId = null;
+        users.removeSessionDeadline(user.id, sessionId);
+        return true;
     }
     private AuthResponse tokens(UUID uid,UUID family,String device) {
         String access=jwt.issueAccess(uid, family);
@@ -231,6 +251,7 @@ public class AuthService {
         }
         refreshRepo.revokeUserTokens(user.id, Instant.now());
         user.activeSessionId = UUID.randomUUID();
+        users.startSessionDeadline(user.id, user.activeSessionId, UserRepository.SESSION_IDLE_MINUTES);
         return tokens(user.id, user.activeSessionId, norm(deviceId));
     }
 

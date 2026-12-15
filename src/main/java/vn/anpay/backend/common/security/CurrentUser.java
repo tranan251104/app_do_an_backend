@@ -2,6 +2,6 @@ package vn.anpay.backend.common.security;
 
 import java.util.UUID;
 
-public record CurrentUser(UUID userId) {
+public record CurrentUser(UUID userId, UUID sessionId) {
 
 }
