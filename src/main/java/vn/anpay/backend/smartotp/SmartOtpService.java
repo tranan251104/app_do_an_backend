@@ -1,5 +1,7 @@
 package vn.anpay.backend.smartotp;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,9 @@ import java.util.HexFormat;
 
 @Service
 public class SmartOtpService {
+    @PersistenceContext
+    private EntityManager entityManager;
+
     private static final String SIGNED_ENROLLMENT_CHANNEL = "SIGNED_DEVICE_DEMO";
     private final SmartOtpDeviceRepository devices;
     private final SmartOtpChallengeRepository challenges;
@@ -220,9 +225,14 @@ public class SmartOtpService {
     @Transactional
     public Instant issue(UUID userId, LedgerTransaction tx) {
         var d=requireActiveDevice(userId);
+        // PostgreSQL jsonb can reorder keys and insert whitespace. Bind the
+        // challenge to the same representation later read during authorization.
+        entityManager.flush();
+        var stored = entityManager.find(LedgerTransaction.class, tx.id);
+        entityManager.refresh(stored);
         var c=new SmartOtpChallenge();
         c.id=UUID.randomUUID(); c.transactionId=tx.id; c.userId=userId; c.deviceId=d.id;
-        c.nonce=randomNonce(); c.transactionDigest=digest(tx);
+        c.nonce=randomNonce(); c.transactionDigest=digest(stored);
         c.createdAt=Instant.now(); c.expiresAt=c.createdAt.plus(Duration.ofMinutes(5));
         challenges.save(c);
         return c.expiresAt;
