@@ -134,9 +134,6 @@ app:
     default-days: ${HISTORY_DEFAULT_DAYS:30}
     max-range-days: ${HISTORY_MAX_RANGE_DAYS:366}
   transfer:
-    # Permit phone lookup of accounts without Firebase phone verification in a demo ONLY.
-    # Do not enable on any service holding real funds.
-    allow-unverified-phone-recipient: ${TRANSFER_ALLOW_UNVERIFIED_PHONE_RECIPIENT:false}
     demo-phone-otp:
       # Phone-only senders may use FCM demo OTP for BOTH internal and mock bank transfers.
       # Requires FCM_ENABLED=true and a device registered to the logged-in user.

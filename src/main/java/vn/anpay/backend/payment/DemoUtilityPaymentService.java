@@ -71,7 +71,7 @@ public class DemoUtilityPaymentService {
     @Scheduled(fixedDelay = 30000)
     @Transactional
     public void expirePayments() {
-        if (enabled) transactions.failExpiredUtilityPayments();
+        if (enabled) transactions.expireUtilityPayments();
     }
 
     public record Order(@NotBlank @Size(max = 128) String service,

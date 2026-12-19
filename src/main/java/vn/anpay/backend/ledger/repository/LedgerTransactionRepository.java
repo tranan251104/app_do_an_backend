@@ -19,7 +19,7 @@ public interface LedgerTransactionRepository extends JpaRepository<LedgerTransac
     // Lock both rows so a concurrent confirmation or OTP renewal wins cleanly.
     @org.springframework.data.jpa.repository.Modifying
     @Query(value = """
-        UPDATE ledger_transactions SET status = 'FAILED', updated_at = now()
+        UPDATE ledger_transactions SET status = 'EXPIRED', updated_at = now()
         WHERE id IN (
             SELECT lt.id FROM ledger_transactions lt
             JOIN transfer_requests tr ON tr.transaction_id = lt.id
@@ -29,7 +29,7 @@ public interface LedgerTransactionRepository extends JpaRepository<LedgerTransac
             FOR UPDATE OF lt, tr SKIP LOCKED
         )
         """, nativeQuery = true)
-    int failExpiredUtilityPayments();
+    int expireUtilityPayments();
 
     Page<LedgerTransaction> findBySenderWalletIdOrReceiverWalletId(UUID sender, UUID receiver, Pageable p);
 
@@ -61,7 +61,7 @@ public interface LedgerTransactionRepository extends JpaRepository<LedgerTransac
             :status IS NULL OR :status = '' OR UPPER(:status) = 'ALL'
             OR UPPER(lt.status) = UPPER(:status)
         )
-        AND (lt.type <> 'UTILITY_DEMO' OR lt.status IN ('COMPLETED', 'FAILED'))
+        AND lt.status IN ('COMPLETED', 'FAILED')
         AND lt.created_at >= :fromAt
         AND lt.created_at <= :toAt
         AND (
@@ -108,7 +108,7 @@ public interface LedgerTransactionRepository extends JpaRepository<LedgerTransac
             :status IS NULL OR :status = '' OR UPPER(:status) = 'ALL'
             OR UPPER(lt.status) = UPPER(:status)
         )
-        AND (lt.type <> 'UTILITY_DEMO' OR lt.status IN ('COMPLETED', 'FAILED'))
+        AND lt.status IN ('COMPLETED', 'FAILED')
         AND lt.created_at >= :fromAt
         AND lt.created_at <= :toAt
         AND (

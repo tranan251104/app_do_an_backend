@@ -131,18 +131,18 @@ public class MockPaymentService {
         return response(pi);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = PaymentExpiredException.class)
     public MockPaymentDetailsResponse details(UUID id, String token) {
         ensureEnabled();
-        var pi = loadAndAuthorize(id, token, false);
+        var pi = loadAndAuthorize(id, token);
         expireIfNeeded(pi);
         return detailsResponse(pi, null, null);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = PaymentExpiredException.class)
     public MockPaymentDetailsResponse confirm(UUID id, String token, MockPaymentConfirmRequest request) {
         ensureEnabled();
-        var pi = loadAndAuthorize(id, token, true);
+        var pi = loadAndAuthorize(id, token);
         expireIfNeeded(pi);
 
         if ("PAID".equals(pi.status)) {
@@ -211,11 +211,12 @@ public class MockPaymentService {
         return detailsResponse(pi, method, bankCode);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = PaymentExpiredException.class)
     public MockPaymentDetailsResponse cancel(UUID id, String token) {
         ensureEnabled();
-        var pi = loadAndAuthorize(id, token, true);
+        var pi = loadAndAuthorize(id, token);
 
+        expireIfNeeded(pi);
         if ("PAID".equals(pi.status)) {
             throw new BusinessException("PAYMENT_ALREADY_PAID", "Giao dịch đã được thanh toán", HttpStatus.CONFLICT);
         }
@@ -223,24 +224,17 @@ public class MockPaymentService {
             return detailsResponse(pi, null, null);
         }
 
-        pi.status = "CANCELLED";
-        pi.updatedAt = Instant.now();
-        intents.save(pi);
-
-        txs.findById(pi.transactionId).ifPresent(tx -> {
-            if (!"COMPLETED".equals(tx.status)) {
-                tx.status = "FAILED";
-                tx.updatedAt = Instant.now();
-                txs.save(tx);
-            }
-        });
+        if (!"PENDING".equals(pi.status)) {
+            throw new BusinessException("PAYMENT_NOT_PENDING", "Giao dịch không còn chờ thanh toán", HttpStatus.CONFLICT);
+        }
+        closePendingIntent(pi, "CANCELLED");
 
         log.info("MOCK TOPUP cancelled paymentIntentId={} orderCode={}", pi.id, pi.orderCode);
         return detailsResponse(pi, null, null);
     }
 
-    private PaymentIntent loadAndAuthorize(UUID id, String token, boolean lock) {
-        PaymentIntent pi = (lock ? intents.lockById(id) : intents.findById(id))
+    private PaymentIntent loadAndAuthorize(UUID id, String token) {
+        PaymentIntent pi = intents.lockById(id)
                 .orElseThrow(() -> paymentNotFound());
         if (!"MOCK".equals(pi.provider) || !secureEquals(pi.paymentLinkId, token)) {
             throw paymentNotFound();
@@ -250,17 +244,25 @@ public class MockPaymentService {
 
     private void expireIfNeeded(PaymentIntent pi) {
         if ("PENDING".equals(pi.status) && pi.expiresAt != null && pi.expiresAt.isBefore(Instant.now())) {
-            pi.status = "EXPIRED";
-            pi.updatedAt = Instant.now();
-            intents.save(pi);
-            txs.findById(pi.transactionId).ifPresent(tx -> {
-                if (!"COMPLETED".equals(tx.status)) {
-                    tx.status = "FAILED";
-                    tx.updatedAt = Instant.now();
-                    txs.save(tx);
-                }
-            });
-            throw new BusinessException("PAYMENT_EXPIRED", "Phiên thanh toán đã hết hạn", HttpStatus.GONE);
+            closePendingIntent(pi, "EXPIRED");
+        }
+        if ("EXPIRED".equals(pi.status)) throw new PaymentExpiredException();
+    }
+
+    private void closePendingIntent(PaymentIntent pi, String status) {
+        var tx = txs.lockById(pi.transactionId).orElseThrow();
+        if (!"PENDING".equals(tx.status)) {
+            throw new BusinessException("PAYMENT_NOT_PENDING", "Giao dịch không còn chờ thanh toán", HttpStatus.CONFLICT);
+        }
+        pi.status = status;
+        pi.updatedAt = Instant.now();
+        tx.status = status;
+        tx.updatedAt = pi.updatedAt;
+    }
+
+    private static final class PaymentExpiredException extends BusinessException {
+        PaymentExpiredException() {
+            super("PAYMENT_EXPIRED", "Phiên thanh toán đã hết hạn", HttpStatus.GONE);
         }
     }
 
