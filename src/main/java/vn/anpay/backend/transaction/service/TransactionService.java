@@ -153,6 +153,8 @@ public class TransactionService {
                             .orElse("Người dùng AnPay");
                 }
             }
+        } else if ("UTILITY_DEMO".equals(tx.type)) {
+            simulated = true;
         } else if ("EXTERNAL_BANK_TRANSFER".equals(tx.type) || "WITHDRAWAL".equals(tx.type)) {
             var metadata = readMetadata(tx.metadata);
             bankName = text(metadata, "bankName");
@@ -206,6 +208,7 @@ public class TransactionService {
             return "IN".equals(direction) ? "Nhận tiền" : "Chuyển tiền";
         }
         if ("EXTERNAL_BANK_TRANSFER".equals(type)) return "Chuyển ngân hàng";
+        if ("UTILITY_DEMO".equals(type)) return "Thanh toán demo";
         if ("WITHDRAWAL".equals(type)) return "Rút tiền về ngân hàng";
         if ("TOP_UP".equals(type)) return "Nạp tiền";
         return "Giao dịch AnPay";
