@@ -26,6 +26,27 @@ public class PushDeliveryService {
         this.fcm = fcm;
     }
 
+    public boolean sendDemoPasswordResetOtp(UUID userId, String requestedToken, String code) {
+        // Logout stops unsolicited pushes. A demo recovery request from the same installation
+        // may request a single code without re-enabling notifications or changing token ownership.
+        var device = (requestedToken == null
+                ? devices.findFirstByUserIdAndEnabledTrueOrderByLastSeenAtDesc(userId)
+                : devices.findByFcmToken(requestedToken).filter(d -> userId.equals(d.userId))).orElse(null);
+        if (device == null) return false;
+        try {
+            // Flutter excludes DEMO_PHONE_OTP messages from its persistent notification history.
+            fcm.send(device.fcmToken, "AnPay - Đặt lại mật khẩu (DEMO)",
+                    "Mã khôi phục mật khẩu: " + code + ". Không chia sẻ mã này.",
+                    Map.of("type", "DEMO_PHONE_OTP", "purpose", "DEMO_PASSWORD_RESET"));
+            log.info("[DEMO_RESET_FCM_ACCEPTED] deviceId={}", device.id);
+            return true;
+        } catch (InvalidFcmTokenException ex) {
+            deviceService.disableInvalidToken(device.fcmToken);
+            log.warn("[DEMO_RESET_FCM_INVALID] deviceId={}", device.id);
+            return false;
+        }
+    }
+
     public void sendToUser(UUID userId, String title, String body, Map<String, String> data) {
         var activeDevices = devices.findByUserIdAndEnabledTrue(userId);
         if (activeDevices.isEmpty()) {

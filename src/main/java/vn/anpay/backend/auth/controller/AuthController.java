@@ -66,7 +66,7 @@ import vn.anpay.backend.common.security.SecurityUtil;
     }
     @PostMapping("/phone/forgot-password/request")
     ApiResponse<java.util.Map<String, String>> forgotPhoneRequest(@Valid @RequestBody PhoneOtpSendRequest r) {
-        return ApiResponse.ok(service.forgotPhoneRequest(r.phoneNumber()));
+        return ApiResponse.ok(service.forgotPhoneRequest(r.phoneNumber(), r.fcmToken()));
     }
 
     @PostMapping("/forgot-password/request") ApiResponse<java.util.Map<String,String>> forgotRequest(@Valid @RequestBody ForgotPasswordRequest r) {

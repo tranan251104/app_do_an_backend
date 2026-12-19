@@ -1,5 +1,7 @@
 package vn.anpay.backend.auth.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,6 +17,7 @@ import vn.anpay.backend.auth.repository.RefreshTokenRepository;
 import vn.anpay.backend.common.exception.BusinessException;
 import vn.anpay.backend.common.security.CurrentUser;
 import vn.anpay.backend.common.security.JwtService;
+import vn.anpay.backend.notification.service.PushDeliveryService;
 import vn.anpay.backend.otp.repository.OtpRepository;
 import vn.anpay.backend.otp.service.OtpService;
 import vn.anpay.backend.outbox.service.OtpDeliveryService;
@@ -29,9 +32,12 @@ import java.util.*;
 
 @Service
 public class AuthService {
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final String DEMO_RESET = "DEMO_PASSWORD_RESET";
     private static final String DEMO_SUBJECT_PREFIX = "demo:";
     private final boolean demoPhoneResetEnabled;
+    private final boolean demoResetViaFcm;
+    private final PushDeliveryService pushDelivery;
     private final UserRepository users;
     private final RefreshTokenRepository refreshRepo;
     private final PasswordEncoder passwords;
@@ -52,7 +58,7 @@ public class AuthService {
                        OtpService otp, OtpRepository otpRepo, OtpDeliveryService otpDelivery,
                        OutboxService outbox, ObjectMapper mapper, StringRedisTemplate redis,
                        PhoneNumberNormalizer phoneNumbers, FirebasePhoneTokenVerifier firebaseTokens,
-                       Environment environment) {
+                       Environment environment, PushDeliveryService pushDelivery) {
         this.users=users;
         this.refreshRepo=refreshRepo;
         this.passwords=passwords;
@@ -66,9 +72,13 @@ public class AuthService {
         this.redis=redis;
         this.phoneNumbers=phoneNumbers;
         this.firebaseTokens=firebaseTokens;
+        this.pushDelivery = pushDelivery;
+        String delivery = environment.getProperty("app.auth.demo-phone-otp.delivery", "response").trim();
+        this.demoResetViaFcm = "fcm".equalsIgnoreCase(delivery);
         this.demoPhoneResetEnabled = Arrays.equals(environment.getActiveProfiles(), new String[]{"demo"})
                 && environment.getProperty("app.auth.demo-phone-otp.enabled", Boolean.class, false)
-                && "response".equalsIgnoreCase(environment.getProperty("app.auth.demo-phone-otp.delivery", "response"));
+                && ("response".equalsIgnoreCase(delivery)
+                    || (demoResetViaFcm && environment.getProperty("app.push.fcm.enabled", Boolean.class, false)));
 
     }
     @Transactional
@@ -183,26 +193,51 @@ public class AuthService {
     }
 
     @Transactional
-    public Map<String, String> forgotPhoneRequest(String phoneNumber) {
+    public Map<String, String> forgotPhoneRequest(String phoneNumber, String fcmToken) {
         if (!demoPhoneResetEnabled) {
             throw new BusinessException("DEMO_PHONE_OTP_DISABLED", "Chế độ OTP điện thoại demo đang tắt",
                     HttpStatus.NOT_FOUND);
         }
         return users.findByPhoneNormalized(phoneNumbers.normalize(phoneNumber))
-                .map(this::requestDemoReset).orElse(null);
+                .map(user -> requestDemoReset(user, norm(fcmToken))).orElse(null);
     }
 
-    private Map<String, String> requestDemoReset(User user) {
+    private Map<String, String> requestDemoReset(User user, String fcmToken) {
         if (!demoResetAllowed(user)) return null;
+        if (!demoResetViaFcm) {
+            var demo = otp.issue(user.id, DEMO_RESET, user.id);
+            return Map.of("delivery", "DEMO_RESPONSE", "demoOtp", demo.plaintextCode());
+        }
+
+        // Serialize resends even when there is no previous challenge to lock.
+        users.lockById(user.id).orElseThrow(AuthService::invalidRecoveryOtp);
+        var last = otpRepo.findFirstByUserIdAndPurposeOrderByCreatedAtDesc(user.id, DEMO_RESET).orElse(null);
+        if (last != null && last.consumedAt == null && last.resendAvailableAt.isAfter(Instant.now())) {
+            throw new BusinessException("OTP_RESEND_TOO_SOON", "Vui lòng chờ trước khi gửi lại mã khôi phục.",
+                    HttpStatus.TOO_MANY_REQUESTS);
+        }
         var demo = otp.issue(user.id, DEMO_RESET, user.id);
-        return Map.of("delivery", "DEMO_RESPONSE", "demoOtp", demo.plaintextCode());
+        boolean sent;
+        try {
+            sent = pushDelivery.sendDemoPasswordResetOtp(user.id, fcmToken, demo.plaintextCode());
+        } catch (RuntimeException ex) {
+            log.warn("[DEMO_RESET_FCM_ERR] errorType={}", ex.getClass().getSimpleName());
+            throw new BusinessException("OTP_DELIVERY_UNAVAILABLE", "Chưa thể gửi thông báo OTP. Vui lòng thử lại.",
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        if (!sent) {
+            throw new BusinessException("OTP_FCM_DEVICE_REQUIRED",
+                    "Không thể gửi mã đến máy này. Hãy dùng thiết bị đã đăng nhập tài khoản và bật thông báo.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        return Map.of("delivery", "FCM");
     }
 
     @Transactional
     public Map<String, String> forgotRequest(ForgotPasswordRequest r) {
         var u = findIdentifier(r.identifier()).orElse(null);
         if (u == null) return null;
-        if (norm(u.email) == null) return requestDemoReset(u);
+        if (norm(u.email) == null) return requestDemoReset(u, null);
         var issued=otp.issue(u.id,"PASSWORD_RESET",u.id);
         otpDelivery.stage(issued.challenge().id,issued.plaintextCode());
         try {
