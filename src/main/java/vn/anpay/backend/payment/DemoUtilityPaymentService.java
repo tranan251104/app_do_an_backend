@@ -5,6 +5,11 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.Locale;
+import org.springframework.scheduling.annotation.Scheduled;
+import vn.anpay.backend.notification.entity.Notification;
+import vn.anpay.backend.notification.repository.NotificationRepository;
+import vn.anpay.backend.notification.service.NotificationPushQueue;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,11 +45,14 @@ public class DemoUtilityPaymentService {
     private final SmartOtpService smartOtp;
     private final PromotionRepository promotions;
     private final ObjectMapper mapper;
+    private final NotificationRepository notifications;
+    private final NotificationPushQueue pushQueue;
     private final boolean enabled;
 
     public DemoUtilityPaymentService(WalletRepository wallets, LedgerTransactionRepository transactions,
             LedgerAccountRepository accounts, LedgerEntryRepository entries, TransferRequestRepository requests,
             TransferIdempotencyLock lock, SmartOtpService smartOtp, PromotionRepository promotions,
+            NotificationRepository notifications, NotificationPushQueue pushQueue,
             ObjectMapper mapper, @Value("${UTILITY_PAYMENT_DEMO_ENABLED:false}") boolean enabled) {
         this.wallets = wallets;
         this.transactions = transactions;
@@ -55,7 +63,15 @@ public class DemoUtilityPaymentService {
         this.smartOtp = smartOtp;
         this.promotions = promotions;
         this.mapper = mapper;
+        this.notifications = notifications;
+        this.pushQueue = pushQueue;
         this.enabled = enabled;
+    }
+
+    @Scheduled(fixedDelay = 30000)
+    @Transactional
+    public void expirePayments() {
+        if (enabled) transactions.failExpiredUtilityPayments();
     }
 
     public record Order(@NotBlank @Size(max = 128) String service,
@@ -156,7 +172,15 @@ public class DemoUtilityPaymentService {
         var wallet = wallets.lockById(tx.senderWalletId).orElseThrow();
         if (!userId.equals(wallet.userId)) throw bad("WALLET_UNAVAILABLE", "Ví không khả dụng");
         checkBalance(wallet.status, wallet.availableBalance, quote.total());
-        smartOtp.verifyAndConsume(userId, tx, proof.deviceId(), proof.signature(), proof.smartOtpCode());
+        try {
+            smartOtp.verifyAndConsume(userId, tx, proof.deviceId(), proof.signature(), proof.smartOtpCode());
+        } catch (SmartOtpBadSignatureException failure) {
+            if ("SMART_OTP_LOCKED".equals(failure.code())) {
+                tx.status = "FAILED";
+                tx.updatedAt = Instant.now();
+            }
+            throw failure;
+        }
 
         var payer = accounts.findByOwnerTypeAndOwnerId("USER", wallet.id).orElseThrow();
         var clearing = accounts.findByCode(CLEARING).orElseThrow();
@@ -177,7 +201,18 @@ public class DemoUtilityPaymentService {
         tx.completedAt = wallet.updatedAt;
         tx.updatedAt = tx.completedAt;
         transactions.save(tx);
+        long debit = quote.total() - quote.cashback();
+        String body = payment.order().service() + " · " + money(quote.total());
+        if (quote.cashback() > 0) body += ", hoàn " + money(quote.cashback());
+        body += ". Số dư ví demo " + money(wallet.availableBalance) + ".";
+        var notification = notifications.save(Notification.balanceChange(userId, "UTILITY_DEMO_COMPLETED",
+                "Thanh toán demo thành công", body, tx.id, debit, "OUT", wallet.availableBalance));
+        pushQueue.enqueue(notification);
         return result(tx, completed);
+    }
+
+    private String money(long amount) {
+        return String.format(Locale.forLanguageTag("vi-VN"), "%,d ₫", amount);
     }
 
     private LedgerTransaction ownedTransaction(UUID userId, UUID id) {
