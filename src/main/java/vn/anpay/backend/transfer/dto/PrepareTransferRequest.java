@@ -1,16 +1,14 @@
 package vn.anpay.backend.transfer.dto;
 
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Null;
 import jakarta.validation.constraints.Size;
 
-/**
- * Exactly one recipient is preferred: recipientWalletCode OR recipientPhone.
- * For backwards compatibility, recipientWalletCode also accepts a Vietnamese
- * mobile number. Existing 3-argument Java callers remain supported.
- */
 public record PrepareTransferRequest(
-        String recipientWalletCode,
-        String recipientPhone,
+        @NotBlank(message = "Vui lòng nhập mã ví AnPay") String recipientWalletCode,
+        // Reject legacy phone requests, including mixed recipients.
+        @Null(message = "Chỉ hỗ trợ chuyển tiền bằng mã ví AnPay") String recipientPhone,
         @Min(10000) long amount,
         @Size(max = 500) String note
 ) {

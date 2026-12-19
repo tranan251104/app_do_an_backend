@@ -373,6 +373,13 @@
     $("payBtn").disabled = state.status !== "PENDING" || (state.selectedMethod==="bank" && !state.selectedBank);
   }
 
+  async function paymentData(response){
+    const json = await response.json().catch(()=>null);
+    if(response.ok && json?.success && json.data?.status) return json.data;
+    if(json?.error?.code === "PAYMENT_EXPIRED") return {status:"EXPIRED"};
+    throw new Error(json?.error?.message || "Chưa nhận được kết quả từ backend.");
+  }
+
   async function loadPayment(){
     showLoading("Đang tải thông tin thanh toán...");
     try{
@@ -392,14 +399,13 @@
       const res = await fetch(`${API_BASE}/api/v1/dev/mock-payments/${encodeURIComponent(state.paymentIntentId)}?token=${encodeURIComponent(checkoutToken)}`, {
         headers: {"Accept":"application/json"}
       });
-      const json = await res.json().catch(()=>null);
-      if(!res.ok || !json?.success) throw new Error(json?.error?.message || `Backend trả HTTP ${res.status}`);
-
-      const d = json.data;
+      const d = await paymentData(res);
+      if(d.status === "EXPIRED"){ showResult(d.status); return; }
       state.amount = Number(d.amount || 0);
       state.orderCode = d.orderCode || d.reference || "";
       state.recipientName = d.recipientName || "Ví ANPAY";
-      state.status = d.status || "PENDING";
+      state.status = d.status;
+      if(d.status !== "PENDING") showResult(d.status);
       state.expiresAt = d.expiresAt || null;
     } finally{
       hideLoading();
@@ -424,16 +430,12 @@
             bankCode: state.selectedBank
           })
         });
-        const json = await res.json().catch(()=>null);
-        if(!res.ok || !json?.success) throw new Error(json?.error?.message || `Backend trả HTTP ${res.status}`);
-        result = json.data || {};
+        result = await paymentData(res);
       }
-
-      state.status = result.status || "SUCCESS";
-      showResult("SUCCESS");
+      showResult(result.status);
     }catch(e){
       console.error(e);
-      showResult("FAILED", e.message);
+      showResult("UNKNOWN", e.message);
     }finally{
       hideLoading();
     }
@@ -443,14 +445,15 @@
     showLoading("Đang hủy giao dịch...");
     try{
       if(!demoMode && state.paymentIntentId){
-        await fetch(`${API_BASE}/api/v1/dev/mock-payments/${encodeURIComponent(state.paymentIntentId)}/cancel?token=${encodeURIComponent(checkoutToken)}`, {
+        const res = await fetch(`${API_BASE}/api/v1/dev/mock-payments/${encodeURIComponent(state.paymentIntentId)}/cancel?token=${encodeURIComponent(checkoutToken)}`, {
           method:"POST", headers:{"Accept":"application/json"}
         });
+        showResult((await paymentData(res)).status);
+      }else{
+        showResult("CANCELLED");
       }
-      state.status = "CANCELLED";
-      showResult("CANCELLED");
     }catch(e){
-      showResult("FAILED", e.message);
+      showResult("UNKNOWN", e.message);
     }finally{
       hideLoading();
     }
@@ -461,7 +464,8 @@
     $("resultView").classList.add("show");
 
     const icon = $("statusIcon");
-    if(type==="SUCCESS"){
+    state.status = type;
+    if(type==="SUCCESS" || type==="PAID"){
       icon.className="status-icon success"; icon.textContent="✓";
       $("statusTitle").textContent="Nạp tiền thành công";
       $("statusDesc").innerHTML=`Backend đã xác nhận giao dịch <b>${money(state.amount)}</b>. Số dư ví sẽ được tải lại khi quay về ứng dụng.`;
@@ -471,10 +475,15 @@
       $("statusTitle").textContent="Đã hủy giao dịch";
       $("statusDesc").textContent="Giao dịch đã được hủy và ví ANPAY không bị thay đổi.";
       startRedirect(3,"cancelled");
-    }else{
+    }else if(type==="FAILED"){
       icon.className="status-icon failed"; icon.textContent="×";
       $("statusTitle").textContent="Thanh toán thất bại";
       $("statusDesc").textContent=errorMessage || "Backend không thể xác nhận giao dịch. Vui lòng kiểm tra log và thử lại.";
+      $("countdown").textContent="";
+    }else{
+      icon.className="status-icon pending"; icon.textContent="!";
+      $("statusTitle").textContent=type==="EXPIRED" ? "Đã hết thời gian thanh toán" : "Chưa xác định kết quả";
+      $("statusDesc").textContent=type==="EXPIRED" ? "Phiên thanh toán đã hết hạn." : "Quay lại ứng dụng để kiểm tra kết quả khi có kết nối.";
       $("countdown").textContent="";
     }
   }
@@ -528,7 +537,7 @@
   $("closeConfirm").onclick=()=>$("confirmOverlay").classList.remove("show");
   $("confirmPay").onclick=confirmPayment;
   $("cancelBtn").onclick=cancelPayment;
-  $("backAppBtn").onclick=()=>goBackToApp(state.status==="CANCELLED"?"cancelled":"success");
+  $("backAppBtn").onclick=()=>goBackToApp(({PAID:"success",SUCCESS:"success",CANCELLED:"cancelled",EXPIRED:"expired",FAILED:"failed"})[state.status] || "pending");
   $("stayBtn").onclick=()=>{ if(redirectTimer) clearInterval(redirectTimer); $("countdown").textContent="Tự động chuyển trang đã được dừng."; };
 
   renderBanks();
@@ -537,7 +546,7 @@
   loadPayment().catch(e=>{
     console.error(e);
     hideLoading();
-    showResult("FAILED", e.message);
+    showResult("UNKNOWN", e.message);
   });
 </script>
 </body>

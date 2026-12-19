@@ -75,8 +75,7 @@ public class TransferService {
         if(existing.isPresent()) {
             var prior=existing.get();
             var priorTx=txs.findById(prior.transactionId).orElseThrow();
-            // Compare the *resolved* wallet instead of the phone text. Otherwise
-            // retrying a phone-based request would always report a conflict.
+            // Compare canonical wallet codes so retries can include or omit the ANP prefix.
             String resolvedWallet = recipients.resolve(r).walletCode;
             if(priorTx.amount!=r.amount()
                     ||!Objects.equals(prior.recipientReference,resolvedWallet)
