@@ -80,7 +80,7 @@ public class DemoPhoneOtpChallengeService {
     }
 
     @Transactional(noRollbackFor = BusinessException.class)
-    public void verify(UUID challengeId, String phoneNumber, String code) {
+    public OtpChallenge verify(UUID challengeId, String phoneNumber, String code) {
         OtpChallenge challenge = requireChallenge(challengeId, phoneNumber);
         requireNotConsumed(challenge);
         Instant now = Instant.now();
@@ -101,7 +101,7 @@ public class DemoPhoneOtpChallengeService {
         }
 
         challenge.consumedAt = now;
-        challenges.save(challenge);
+        return challenges.save(challenge);
     }
 
     private Issued issue(String phoneNumber, int resendCount, Instant now) {
