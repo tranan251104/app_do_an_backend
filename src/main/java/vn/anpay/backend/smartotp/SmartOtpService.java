@@ -78,7 +78,6 @@ public class SmartOtpService {
     public Enrollment startEnrollment(UUID userId, String key) {
         validatePublicKey(key);
         var user = lockActiveUser(userId);
-        requireNoActiveDevice(userId);
         if (isPhoneOnly(user)) {
             throw fail("SMART_OTP_ENROLL_MODE_INVALID", "Tài khoản số điện thoại cần kích hoạt Smart OTP bằng thử thách trên ứng dụng");
         }
@@ -117,7 +116,6 @@ public class SmartOtpService {
         validatePublicKey(key);
         var user = lockActiveUser(userId);
         requireSignedEnrollmentEnabled(user);
-        requireNoActiveDevice(userId);
         var now = Instant.now();
         for (var pending : devices.findByUserIdAndStatus(userId, "PENDING")) {
             if (!pending.enrollmentExpiresAt.isAfter(now)) continue;
@@ -149,7 +147,6 @@ public class SmartOtpService {
             throw fail("SMART_OTP_INVALID", "Chữ ký kích hoạt Smart OTP không hợp lệ");
         }
         if ("ACTIVE".equals(device.status)) return status(user);
-        requireNoActiveDevice(userId);
         return activate(user, device);
     }
 
@@ -177,12 +174,6 @@ public class SmartOtpService {
         return user;
     }
 
-    private void requireNoActiveDevice(UUID userId) {
-        if (devices.findFirstByUserIdAndStatusOrderByActivatedAtDesc(userId, "ACTIVE").isPresent()) {
-            throw fail("SMART_OTP_ALREADY_ACTIVE", "Thiết bị Smart OTP đã được kích hoạt; hãy thu hồi thiết bị cũ trước");
-        }
-    }
-
     private SmartOtpDevice pendingDevice(UUID userId, String publicKey, Instant now) {
         var device = new SmartOtpDevice();
         device.id = UUID.randomUUID();
@@ -203,8 +194,15 @@ public class SmartOtpService {
     }
 
     private Status activate(User user, SmartOtpDevice device) {
+        var now = Instant.now();
+        devices.findFirstByUserIdAndStatusOrderByActivatedAtDesc(user.id, "ACTIVE").ifPresent(old -> {
+            old.status = "REVOKED";
+            old.revokedAt = now;
+            // Release ux_smart_otp_active_user before activating the replacement in this transaction.
+            devices.saveAndFlush(old);
+        });
         device.status = "ACTIVE";
-        device.activatedAt = Instant.now();
+        device.activatedAt = now;
         devices.save(device);
         return status(user);
     }
@@ -213,7 +211,11 @@ public class SmartOtpService {
     public void revoke(UUID userId, UUID deviceId) {
         lockActiveUser(userId);
         var d=devices.findByIdAndUserId(deviceId,userId).orElseThrow(()->fail("SMART_OTP_DEVICE_NOT_FOUND","Không tìm thấy thiết bị"));
-        if("ACTIVE".equals(d.status)) { d.status="REVOKED"; d.revokedAt=Instant.now(); devices.save(d); }
+        if ("ACTIVE".equals(d.status) || "PENDING".equals(d.status)) {
+            d.status = "REVOKED";
+            d.revokedAt = Instant.now();
+            devices.save(d);
+        }
     }
 
     @Transactional(readOnly=true)
