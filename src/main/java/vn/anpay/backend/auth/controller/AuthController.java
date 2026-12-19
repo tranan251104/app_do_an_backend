@@ -64,9 +64,13 @@ import vn.anpay.backend.common.security.SecurityUtil;
         return ApiResponse.ok(service.refresh(r));
 
     }
-    @PostMapping("/forgot-password/request") ApiResponse<Void> forgotRequest(@Valid @RequestBody ForgotPasswordRequest r) {
-        service.forgotRequest(r);
-        return ApiResponse.ok(null);
+    @PostMapping("/phone/forgot-password/request")
+    ApiResponse<java.util.Map<String, String>> forgotPhoneRequest(@Valid @RequestBody PhoneOtpSendRequest r) {
+        return ApiResponse.ok(service.forgotPhoneRequest(r.phoneNumber()));
+    }
+
+    @PostMapping("/forgot-password/request") ApiResponse<java.util.Map<String,String>> forgotRequest(@Valid @RequestBody ForgotPasswordRequest r) {
+        return ApiResponse.ok(service.forgotRequest(r));
 
     }
     @PostMapping("/forgot-password/verify") ApiResponse<java.util.Map<String,String>> forgotVerify(@Valid @RequestBody ForgotPasswordVerifyRequest r) {

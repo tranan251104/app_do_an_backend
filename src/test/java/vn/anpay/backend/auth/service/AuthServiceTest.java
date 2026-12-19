@@ -3,12 +3,22 @@ package vn.anpay.backend.auth.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
+import vn.anpay.backend.auth.controller.AuthController;
+import vn.anpay.backend.auth.dto.ForgotPasswordRequest;
+import vn.anpay.backend.auth.dto.ForgotPasswordResetRequest;
+import vn.anpay.backend.auth.dto.ForgotPasswordVerifyRequest;
 import vn.anpay.backend.auth.dto.LoginRequest;
 import vn.anpay.backend.auth.dto.RegisterRequest;
 import vn.anpay.backend.auth.dto.RefreshRequest;
@@ -19,6 +29,7 @@ import vn.anpay.backend.auth.repository.RefreshTokenRepository;
 import vn.anpay.backend.common.exception.BusinessException;
 import vn.anpay.backend.common.security.CurrentUser;
 import vn.anpay.backend.common.security.JwtService;
+import vn.anpay.backend.otp.entity.OtpChallenge;
 import vn.anpay.backend.otp.repository.OtpRepository;
 import vn.anpay.backend.otp.service.OtpService;
 import vn.anpay.backend.outbox.service.OtpDeliveryService;
@@ -26,6 +37,7 @@ import vn.anpay.backend.outbox.service.OutboxService;
 import vn.anpay.backend.user.entity.User;
 import vn.anpay.backend.user.repository.UserRepository;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,6 +45,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
@@ -46,30 +60,219 @@ class AuthServiceTest {
     @Mock OutboxService outbox;
     @Mock ObjectMapper mapper;
     @Mock StringRedisTemplate redis;
+    @Mock ValueOperations<String, String> resetTokens;
     @Mock FirebasePhoneTokenVerifier firebaseTokens;
 
     private AuthService service;
 
     @BeforeEach
     void setUp() {
-        service = new AuthService(
+        service = authService(new MockEnvironment(), otp);
+        lenient().when(passwords.encode(anyString())).thenReturn("password-hash");
+        lenient().when(users.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        lenient().when(jwt.issueAccess(any(UUID.class), any(UUID.class))).thenReturn("access-token");
+    }
+
+    private AuthService authService(MockEnvironment environment, OtpService otpService) {
+        return new AuthService(
                 users,
                 refreshTokens,
                 passwords,
                 jwt,
                 30,
-                otp,
+                otpService,
                 otpRepo,
                 otpDelivery,
                 outbox,
                 mapper,
                 redis,
                 new PhoneNumberNormalizer(),
-                firebaseTokens
+                firebaseTokens,
+                environment
         );
-        lenient().when(passwords.encode(anyString())).thenReturn("password-hash");
-        lenient().when(users.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        lenient().when(jwt.issueAccess(any(UUID.class), any(UUID.class))).thenReturn("access-token");
+    }
+
+    private MockEnvironment demoEnvironment() {
+        var environment = new MockEnvironment()
+                .withProperty("app.auth.demo-phone-otp.enabled", "true");
+        environment.setActiveProfiles("demo");
+        return environment;
+    }
+
+    private OtpChallenge demoRegistration(User user) {
+        var registration = new OtpChallenge();
+        registration.userId = user.id;
+        registration.phoneNormalized = user.phoneNormalized;
+        registration.purpose = DemoPhoneOtpChallengeService.PURPOSE;
+        registration.consumedAt = user.createdAt.minusSeconds(1);
+        registration.expiresAt = user.createdAt.plusSeconds(90);
+        when(otpRepo.findFirstByPhoneNormalizedAndPurposeOrderByCreatedAtDesc(
+                user.phoneNormalized, registration.purpose)).thenReturn(Optional.of(registration));
+        return registration;
+    }
+
+    @Test
+    void newPhoneApiAndExistingFlutterRequestReturnTheSameShapeForLegacyDemoRegistrations() throws Exception {
+        var user = new User(UUID.randomUUID(), null, "+84912345678", "hash", "Demo");
+        demoRegistration(user).userId = null;
+        when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
+        when(otp.issue(user.id, "DEMO_PASSWORD_RESET", user.id))
+                .thenReturn(new OtpService.Issued(new OtpChallenge(), "012345"));
+        service = authService(demoEnvironment(), otp);
+        var mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, mock(EmailOtpAuthService.class),
+                mock(PhoneAuthService.class), mock(DemoPhoneOtpAuthService.class))).build();
+        mvc.perform(post("/api/v1/auth/phone/forgot-password/request").contentType("application/json")
+                        .content("{\"phoneNumber\":\"0912345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.delivery").value("DEMO_RESPONSE"))
+                .andExpect(jsonPath("$.data.demoOtp").value("012345"));
+        mvc.perform(post("/api/v1/auth/forgot-password/request").contentType("application/json")
+                        .content("{\"identifier\":\"+84912345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.delivery").value("DEMO_RESPONSE"))
+                .andExpect(jsonPath("$.data.demoOtp").value("012345"));
+        verifyNoInteractions(otpDelivery, outbox);
+    }
+
+    @Test
+    void phoneDemoUsesASingleUseOtpThenResetsPasswordAndRevokesSessions() {
+        var user = new User(UUID.randomUUID(), null, "+84912345678", "old-hash", "Demo");
+        user.activeSessionId = UUID.randomUUID();
+        when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
+        when(users.lockById(user.id)).thenReturn(Optional.of(user));
+        var realOtp = new OtpService(otpRepo, new BCryptPasswordEncoder(4), 5, 60, 5);
+        service = authService(demoEnvironment(), realOtp);
+        demoRegistration(user);
+
+        var response = service.forgotPhoneRequest("0912 345 678");
+        assertEquals("DEMO_RESPONSE", response.get("delivery"));
+        var code = response.get("demoOtp");
+        assertTrue(code.matches("[0-9]{6}"));
+        verifyNoInteractions(otpDelivery, outbox);
+        var saved = ArgumentCaptor.forClass(OtpChallenge.class);
+        verify(otpRepo).save(saved.capture());
+        var challenge = saved.getValue();
+        assertEquals("DEMO_PASSWORD_RESET", challenge.purpose);
+        assertEquals(user.id, challenge.userId);
+        assertNotEquals(code, challenge.codeHash);
+        when(otpRepo.findFirstByUserIdAndPurposeOrderByCreatedAtDesc(user.id, challenge.purpose))
+                .thenReturn(Optional.of(challenge));
+
+        String wrong = code.equals("000000") ? "111111" : "000000";
+        var error = assertThrows(BusinessException.class,
+                () -> service.forgotVerify(new ForgotPasswordVerifyRequest(user.phone, wrong)));
+        assertEquals("OTP_INVALID", error.code());
+        assertEquals(1, challenge.attemptCount);
+        verifyNoInteractions(redis);
+        when(redis.opsForValue()).thenReturn(resetTokens);
+        var request = new ForgotPasswordVerifyRequest(user.phone, code);
+        String token = service.forgotVerify(request);
+        assertNotNull(challenge.consumedAt);
+        assertThrows(BusinessException.class, () -> service.forgotVerify(request));
+        var key = ArgumentCaptor.forClass(String.class);
+        verify(resetTokens).set(key.capture(), eq("demo:" + user.id), eq(Duration.ofMinutes(10)));
+        when(resetTokens.getAndDelete(key.getValue())).thenReturn("demo:" + user.id).thenReturn(null);
+
+        var reset = new ForgotPasswordResetRequest(token, "NewPassword123!");
+        service.forgotReset(reset);
+        verify(passwords).encode(reset.newPassword());
+        assertEquals("password-hash", user.passwordHash);
+        assertNull(user.activeSessionId);
+        verify(refreshTokens).revokeUserTokens(eq(user.id), any(Instant.class));
+        assertEquals("RESET_TOKEN_INVALID", assertThrows(BusinessException.class,
+                () -> service.forgotReset(reset)).code());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unknown", "disabled", "fcm", "production", "mixed", "locked", "firebase", "verified"})
+    void rejectsNonDemoEnvironmentsAndIneligiblePhones(String scenario) {
+        var user = new User(UUID.randomUUID(), null, "+84912345678", "hash", "Test");
+        var environment = demoEnvironment();
+        switch (scenario) {
+            case "disabled" -> environment.setProperty("app.auth.demo-phone-otp.enabled", "false");
+            case "fcm" -> environment.setProperty("app.auth.demo-phone-otp.delivery", "fcm");
+            case "production" -> environment.setActiveProfiles("prod");
+            case "mixed" -> environment.setActiveProfiles("demo", "prod");
+            case "locked" -> user.status = "LOCKED";
+            case "firebase" -> user.firebasePhoneUid = "firebase-uid";
+            case "verified" -> user.phoneVerified = true;
+        }
+        when(users.findByPhoneNormalized(user.phone))
+                .thenReturn("unknown".equals(scenario) ? Optional.empty() : Optional.of(user));
+        service = authService(environment, otp);
+        switch (scenario) {
+            case "disabled", "fcm", "production", "mixed" -> assertEquals(404, assertThrows(
+                    BusinessException.class, () -> service.forgotPhoneRequest(user.phone)).status().value());
+            default -> assertNull(service.forgotPhoneRequest(user.phone));
+        }
+        assertNull(service.forgotRequest(new ForgotPasswordRequest(user.phone)));
+        assertEquals("OTP_INVALID", assertThrows(BusinessException.class,
+                () -> service.forgotVerify(new ForgotPasswordVerifyRequest(user.phone, "123456"))).code());
+        verifyNoInteractions(otp, otpRepo, redis, otpDelivery, outbox);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "pending", "other-user", "before-registration", "after-expiry"})
+    void rejectsMissingOrUnrelatedDemoRegistration(String scenario) {
+        var user = new User(UUID.randomUUID(), null, "+84912345678", "hash", "Test");
+        when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
+        service = authService(demoEnvironment(), otp);
+        if (!scenario.equals("missing")) {
+            var registration = demoRegistration(user);
+            registration.userId = null;
+            switch (scenario) {
+                case "pending" -> registration.consumedAt = null;
+                case "other-user" -> registration.userId = UUID.randomUUID();
+                case "before-registration" -> registration.consumedAt = user.createdAt.plusSeconds(5);
+                case "after-expiry" -> registration.expiresAt = user.createdAt;
+            }
+        }
+        assertNull(service.forgotPhoneRequest(user.phone));
+        assertNull(service.forgotRequest(new ForgotPasswordRequest(user.phone)));
+        assertThrows(BusinessException.class,
+                () -> service.forgotVerify(new ForgotPasswordVerifyRequest(user.phone, "123456")));
+        verifyNoInteractions(otp, redis, otpDelivery, outbox);
+    }
+
+    @Test
+    void demoTokenCannotResetAnAccountAfterFirebaseLinking() {
+        var user = new User(UUID.randomUUID(), null, "+84912345678", "old-hash", "Test");
+        service = authService(demoEnvironment(), otp);
+        user.firebasePhoneUid = "linked";
+        when(users.lockById(user.id)).thenReturn(Optional.of(user));
+        when(redis.opsForValue()).thenReturn(resetTokens);
+        when(resetTokens.getAndDelete(anyString())).thenReturn("demo:" + user.id);
+        assertEquals("RESET_TOKEN_INVALID", assertThrows(BusinessException.class,
+                () -> service.forgotReset(new ForgotPasswordResetRequest("token", "NewPassword123!"))).code());
+        assertEquals("old-hash", user.passwordHash);
+        verifyNoInteractions(refreshTokens);
+    }
+
+    @Test
+    void accountWithEmailStillUsesEmailInDemoMode() {
+        var user = new User(UUID.randomUUID(), "user@example.test", "+84912345678", "hash", "Test");
+        service = authService(demoEnvironment(), otp);
+        when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
+        when(users.findByEmailIgnoreCase(user.email)).thenReturn(Optional.of(user));
+        var challenge = new OtpChallenge();
+        challenge.id = UUID.randomUUID();
+        when(otp.issue(user.id, "PASSWORD_RESET", user.id)).thenReturn(new OtpService.Issued(challenge, "012345"));
+        when(mapper.writeValueAsString(any())).thenReturn("payload");
+        assertNull(service.forgotPhoneRequest(user.phone));
+        verifyNoInteractions(otp, otpRepo, otpDelivery, outbox);
+        assertNull(service.forgotRequest(new ForgotPasswordRequest(user.phone)));
+        verify(otpDelivery).stage(challenge.id, "012345");
+        verify(outbox).add("USER", user.id, "SEND_OTP_EMAIL", "payload");
+        when(otpRepo.findFirstByUserIdAndPurposeOrderByCreatedAtDesc(user.id, "PASSWORD_RESET"))
+                .thenReturn(Optional.of(challenge));
+        when(redis.opsForValue()).thenReturn(resetTokens);
+        var token = service.forgotVerify(new ForgotPasswordVerifyRequest(user.email, "012345"));
+        verify(otp).verifyLocked(challenge, "PASSWORD_RESET", user.id, "012345");
+        verify(resetTokens).set(startsWith("pwdreset:"), eq(user.id.toString()), eq(Duration.ofMinutes(10)));
+        when(resetTokens.getAndDelete(anyString())).thenReturn(user.id.toString());
+        when(users.lockById(user.id)).thenReturn(Optional.of(user));
+        service.forgotReset(new ForgotPasswordResetRequest(token, "NewPassword123!"));
+        assertEquals("password-hash", user.passwordHash);
     }
 
     @Test

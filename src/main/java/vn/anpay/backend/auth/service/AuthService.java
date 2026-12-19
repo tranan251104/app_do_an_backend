@@ -1,6 +1,7 @@
 package vn.anpay.backend.auth.service;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -28,6 +29,9 @@ import java.util.*;
 
 @Service
 public class AuthService {
+    private static final String DEMO_RESET = "DEMO_PASSWORD_RESET";
+    private static final String DEMO_SUBJECT_PREFIX = "demo:";
+    private final boolean demoPhoneResetEnabled;
     private final UserRepository users;
     private final RefreshTokenRepository refreshRepo;
     private final PasswordEncoder passwords;
@@ -42,7 +46,13 @@ public class AuthService {
     private final StringRedisTemplate redis;
     private final PhoneNumberNormalizer phoneNumbers;
     private final FirebasePhoneTokenVerifier firebaseTokens;
-    public AuthService(UserRepository users,RefreshTokenRepository refreshRepo,PasswordEncoder passwords,JwtService jwt,@Value("${app.jwt.refresh-days}") long refreshDays,OtpService otp,OtpRepository otpRepo,OtpDeliveryService otpDelivery,OutboxService outbox,ObjectMapper mapper,StringRedisTemplate redis,PhoneNumberNormalizer phoneNumbers,FirebasePhoneTokenVerifier firebaseTokens) {
+
+    public AuthService(UserRepository users, RefreshTokenRepository refreshRepo, PasswordEncoder passwords,
+                       JwtService jwt, @Value("${app.jwt.refresh-days}") long refreshDays,
+                       OtpService otp, OtpRepository otpRepo, OtpDeliveryService otpDelivery,
+                       OutboxService outbox, ObjectMapper mapper, StringRedisTemplate redis,
+                       PhoneNumberNormalizer phoneNumbers, FirebasePhoneTokenVerifier firebaseTokens,
+                       Environment environment) {
         this.users=users;
         this.refreshRepo=refreshRepo;
         this.passwords=passwords;
@@ -56,6 +66,9 @@ public class AuthService {
         this.redis=redis;
         this.phoneNumbers=phoneNumbers;
         this.firebaseTokens=firebaseTokens;
+        this.demoPhoneResetEnabled = Arrays.equals(environment.getActiveProfiles(), new String[]{"demo"})
+                && environment.getProperty("app.auth.demo-phone-otp.enabled", Boolean.class, false)
+                && "response".equalsIgnoreCase(environment.getProperty("app.auth.demo-phone-otp.delivery", "response"));
 
     }
     @Transactional
@@ -153,10 +166,43 @@ public class AuthService {
         return tokens(old.userId, old.familyId, old.deviceId);
 
     }
+
+    private boolean demoResetAllowed(User user) {
+        if (!demoPhoneResetEnabled || !"ACTIVE".equals(user.status) || norm(user.email) != null
+                || norm(user.phoneNormalized) == null || user.phoneVerified || user.phoneVerifiedAt != null
+                || user.firebaseUid != null || user.firebasePhoneUid != null) {
+            return false;
+        }
+        var registration = otpRepo.findFirstByPhoneNormalizedAndPurposeOrderByCreatedAtDesc(
+                user.phoneNormalized, DemoPhoneOtpChallengeService.PURPOSE).orElse(null);
+        if (registration == null || registration.consumedAt == null) return false;
+        if (registration.userId != null) return user.id.equals(registration.userId);
+
+        // Older demo registrations recorded the phone only. Check the latest challenge, never a superseded one.
+        return !user.createdAt.isBefore(registration.consumedAt) && user.createdAt.isBefore(registration.expiresAt);
+    }
+
     @Transactional
-    public void forgotRequest(ForgotPasswordRequest r) {
-        var u=findIdentifier(r.identifier()).orElse(null);
-        if(u==null||u.email==null)return;
+    public Map<String, String> forgotPhoneRequest(String phoneNumber) {
+        if (!demoPhoneResetEnabled) {
+            throw new BusinessException("DEMO_PHONE_OTP_DISABLED", "Chế độ OTP điện thoại demo đang tắt",
+                    HttpStatus.NOT_FOUND);
+        }
+        return users.findByPhoneNormalized(phoneNumbers.normalize(phoneNumber))
+                .map(this::requestDemoReset).orElse(null);
+    }
+
+    private Map<String, String> requestDemoReset(User user) {
+        if (!demoResetAllowed(user)) return null;
+        var demo = otp.issue(user.id, DEMO_RESET, user.id);
+        return Map.of("delivery", "DEMO_RESPONSE", "demoOtp", demo.plaintextCode());
+    }
+
+    @Transactional
+    public Map<String, String> forgotRequest(ForgotPasswordRequest r) {
+        var u = findIdentifier(r.identifier()).orElse(null);
+        if (u == null) return null;
+        if (norm(u.email) == null) return requestDemoReset(u);
         var issued=otp.issue(u.id,"PASSWORD_RESET",u.id);
         otpDelivery.stage(issued.challenge().id,issued.plaintextCode());
         try {
@@ -166,28 +212,42 @@ public class AuthService {
 
         }
 
+        return null;
     }
     @Transactional(noRollbackFor = vn.anpay.backend.otp.service.OtpAttemptException.class)
     public String forgotVerify(ForgotPasswordVerifyRequest r) {
-        var u=findIdentifier(r.identifier()).orElseThrow(()->new BusinessException("OTP_INVALID","OTP không chính xác hoặc đã hết hạn",HttpStatus.BAD_REQUEST));
-        var list=otpRepo.findAll().stream().filter(o->o.userId.equals(u.id)&&"PASSWORD_RESET".equals(o.purpose)&&o.consumedAt==null).sorted(Comparator.comparing((vn.anpay.backend.otp.entity.OtpChallenge o)->o.createdAt).reversed()).toList();
-        if(list.isEmpty())throw new BusinessException("OTP_INVALID","OTP không chính xác hoặc đã hết hạn",HttpStatus.BAD_REQUEST);
-        var ch=otpRepo.lockById(list.get(0).id).orElseThrow();
-        otp.verifyLocked(ch,"PASSWORD_RESET",u.id,r.otp());
-        String reset=randomToken();
-        redis.opsForValue().set("pwdreset:"+hash(reset),u.id.toString(),Duration.ofMinutes(10));
+        var u = findIdentifier(r.identifier()).orElseThrow(AuthService::invalidRecoveryOtp);
+        boolean demo = demoResetAllowed(u);
+        if (!demo && norm(u.email) == null) throw invalidRecoveryOtp();
+        String purpose = demo ? DEMO_RESET : "PASSWORD_RESET";
+        var ch = otpRepo.findFirstByUserIdAndPurposeOrderByCreatedAtDesc(u.id, purpose)
+                .filter(challenge -> challenge.consumedAt == null)
+                .orElseThrow(AuthService::invalidRecoveryOtp);
+        otp.verifyLocked(ch, purpose, u.id, r.otp());
+        String reset = randomToken();
+        String subject = demo ? DEMO_SUBJECT_PREFIX + u.id : u.id.toString();
+        redis.opsForValue().set("pwdreset:" + hash(reset), subject, Duration.ofMinutes(10));
         return reset;
-
     }
+
+    private static BusinessException invalidRecoveryOtp() {
+        return new BusinessException("OTP_INVALID", "OTP không chính xác hoặc đã hết hạn", HttpStatus.BAD_REQUEST);
+    }
+
+    private static BusinessException invalidResetToken() {
+        return new BusinessException("RESET_TOKEN_INVALID", "Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn", HttpStatus.BAD_REQUEST);
+    }
+
     @Transactional
     public void forgotReset(ForgotPasswordResetRequest r) {
-        String key="pwdreset:"+hash(r.resetToken());
-        String uid=redis.opsForValue().get(key);
-        if(uid==null)throw new BusinessException("RESET_TOKEN_INVALID","Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn",HttpStatus.BAD_REQUEST);
-        var u=users.lockById(UUID.fromString(uid)).orElseThrow();
+        String subject = redis.opsForValue().getAndDelete("pwdreset:" + hash(r.resetToken()));
+        if (subject == null) throw invalidResetToken();
+        boolean demo = subject.startsWith(DEMO_SUBJECT_PREFIX);
+        String uid = demo ? subject.substring(DEMO_SUBJECT_PREFIX.length()) : subject;
+        var u = users.lockById(UUID.fromString(uid)).orElseThrow(AuthService::invalidResetToken);
+        if (demo && !demoResetAllowed(u)) throw invalidResetToken();
         u.passwordHash=passwords.encode(r.newPassword());
         u.updatedAt=Instant.now();
-        redis.delete(key);
         clearSession(u, u.activeSessionId);
         refreshRepo.revokeUserTokens(u.id, Instant.now());
 

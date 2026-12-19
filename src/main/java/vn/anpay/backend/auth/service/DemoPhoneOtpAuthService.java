@@ -81,7 +81,7 @@ public class DemoPhoneOtpAuthService {
 
         // Validate registration details before consuming the single-use OTP so the
         // client can correct a missing name/password and retry the same challenge.
-        challenges.verify(request.challengeId(), phone, request.otp());
+        var registration = challenges.verify(request.challengeId(), phone, request.otp());
 
         User user = new User(
                 UUID.randomUUID(),
@@ -94,6 +94,8 @@ public class DemoPhoneOtpAuthService {
         user.phoneVerified = false;
         user.phoneVerifiedAt = null;
         user = users.save(user);
+        // Both entities are managed in this transaction. Only a completed registration binds the challenge.
+        registration.userId = user.id;
 
         log.warn("[DEMO_PHONE_REGISTER] Session issued phone={} userId={}", mask(phone), user.id);
         return auth.issueSession(user.id, request.deviceId());
