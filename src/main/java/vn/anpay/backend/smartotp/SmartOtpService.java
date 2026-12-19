@@ -256,6 +256,7 @@ public class SmartOtpService {
             return wallets.findById(tx.receiverWalletId)
                     .map(w -> "Ví AnPay: " + w.walletCode).orElse("Ví nhận không xác định");
         }
+        if ("UTILITY_DEMO".equals(tx.type)) return tx.description;
         if (tx.metadata == null || tx.metadata.isBlank()) return "Tài khoản ngoài hệ thống";
         try {
             var data = mapper.readTree(tx.metadata);

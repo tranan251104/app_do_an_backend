@@ -1,5 +1,6 @@
 package vn.anpay.backend.catalog.controller;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.*;
 import org.springframework.web.bind.annotation.*;
 import vn.anpay.backend.catalog.entity.*;
@@ -14,11 +15,14 @@ import java.util.*;
     private final CatalogProductRepository products;
     private final PromotionRepository promos;
     private final PartnerLinkRepository partners;
-    public CatalogController(CatalogProviderRepository a,CatalogProductRepository b,PromotionRepository c,PartnerLinkRepository d) {
+    private final boolean utilityDemoEnabled;
+    public CatalogController(CatalogProviderRepository a,CatalogProductRepository b,PromotionRepository c,PartnerLinkRepository d,
+            @Value("${UTILITY_PAYMENT_DEMO_ENABLED:false}") boolean utilityDemoEnabled) {
         providers=a;
         products=b;
         promos=c;
         partners=d;
+        this.utilityDemoEnabled = utilityDemoEnabled;
 
     }
     @GetMapping("/catalog/providers")ApiResponse<List<CatalogDtos.Provider>> providers() {
@@ -32,7 +36,11 @@ import java.util.*;
 
     }
     @GetMapping("/promotions")ApiResponse<List<CatalogDtos.Promo>> promotions() {
-        return ApiResponse.ok(promos.findByActiveTrue().stream().map(x->new CatalogDtos.Promo(x.id,x.code,x.title,x.description,x.category,x.validFrom,x.validUntil)).toList());
+        return ApiResponse.ok(promos.findByActiveTrue().stream()
+                .filter(promotion -> utilityDemoEnabled || !promotion.code.startsWith("ANPAY_DEMO_"))
+                .map(promotion -> new CatalogDtos.Promo(promotion.id, promotion.code, promotion.title,
+                        promotion.description, promotion.category, promotion.validFrom, promotion.validUntil))
+                .toList());
 
     }
 
