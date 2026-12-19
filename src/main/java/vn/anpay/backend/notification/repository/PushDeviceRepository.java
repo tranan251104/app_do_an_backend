@@ -9,5 +9,6 @@ import java.util.UUID;
 
 public interface PushDeviceRepository extends JpaRepository<PushDevice, UUID> {
     Optional<PushDevice> findByFcmToken(String fcmToken);
+    Optional<PushDevice> findFirstByUserIdAndEnabledTrueOrderByLastSeenAtDesc(UUID userId);
     List<PushDevice> findByUserIdAndEnabledTrue(UUID userId);
 }

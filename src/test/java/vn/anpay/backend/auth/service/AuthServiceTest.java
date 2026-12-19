@@ -29,6 +29,12 @@ import vn.anpay.backend.auth.repository.RefreshTokenRepository;
 import vn.anpay.backend.common.exception.BusinessException;
 import vn.anpay.backend.common.security.CurrentUser;
 import vn.anpay.backend.common.security.JwtService;
+import vn.anpay.backend.notification.entity.PushDevice;
+import vn.anpay.backend.notification.repository.PushDeviceRepository;
+import vn.anpay.backend.notification.service.FcmPushService;
+import vn.anpay.backend.notification.service.InvalidFcmTokenException;
+import vn.anpay.backend.notification.service.PushDeliveryService;
+import vn.anpay.backend.notification.service.PushDeviceService;
 import vn.anpay.backend.otp.entity.OtpChallenge;
 import vn.anpay.backend.otp.repository.OtpRepository;
 import vn.anpay.backend.otp.service.OtpService;
@@ -62,6 +68,9 @@ class AuthServiceTest {
     @Mock StringRedisTemplate redis;
     @Mock ValueOperations<String, String> resetTokens;
     @Mock FirebasePhoneTokenVerifier firebaseTokens;
+    @Mock PushDeviceRepository pushDevices;
+    @Mock PushDeviceService pushDeviceService;
+    @Mock FcmPushService fcm;
 
     private AuthService service;
 
@@ -88,7 +97,8 @@ class AuthServiceTest {
                 redis,
                 new PhoneNumberNormalizer(),
                 firebaseTokens,
-                environment
+                environment,
+                new PushDeliveryService(pushDevices, pushDeviceService, fcm)
         );
     }
 
@@ -109,6 +119,97 @@ class AuthServiceTest {
         when(otpRepo.findFirstByPhoneNormalizedAndPurposeOrderByCreatedAtDesc(
                 user.phoneNormalized, registration.purpose)).thenReturn(Optional.of(registration));
         return registration;
+    }
+
+    private User configureFcmRecovery() {
+        var user = new User(UUID.randomUUID(), null, "+84912345678", "hash", "Demo");
+        demoRegistration(user);
+        when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
+        when(users.lockById(user.id)).thenReturn(Optional.of(user));
+        var environment = demoEnvironment()
+                .withProperty("app.auth.demo-phone-otp.delivery", "fcm")
+                .withProperty("app.push.fcm.enabled", "true");
+        service = authService(environment, otp);
+        return user;
+    }
+
+    @Test
+    void phoneRecoveryPushesOnlyToTheMatchingInstallationAfterLogout() throws Exception {
+        var user = configureFcmRecovery();
+        var device = new PushDevice(user.id, "registered-token", "ANDROID", "flutter-app");
+        device.enabled = false;
+        when(pushDevices.findByFcmToken(device.fcmToken)).thenReturn(Optional.of(device));
+        var challenge = new OtpChallenge();
+        when(otp.issue(user.id, "DEMO_PASSWORD_RESET", user.id))
+                .thenReturn(new OtpService.Issued(challenge, "012345"));
+        var mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, mock(EmailOtpAuthService.class),
+                mock(PhoneAuthService.class), mock(DemoPhoneOtpAuthService.class))).build();
+        mvc.perform(post("/api/v1/auth/phone/forgot-password/request").contentType("application/json")
+                        .content("{\"phoneNumber\":\"0912345678\",\"fcmToken\":\"registered-token\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.delivery").value("FCM"))
+                .andExpect(jsonPath("$.data.demoOtp").doesNotExist());
+        verify(fcm).send(eq(device.fcmToken), contains("mật khẩu"), contains("012345"),
+                eq(java.util.Map.of("type", "DEMO_PHONE_OTP", "purpose", "DEMO_PASSWORD_RESET")));
+        assertFalse(device.enabled);
+        verifyNoInteractions(otpDelivery, outbox);
+        when(otpRepo.findFirstByUserIdAndPurposeOrderByCreatedAtDesc(user.id, "DEMO_PASSWORD_RESET"))
+                .thenReturn(Optional.of(challenge));
+        when(redis.opsForValue()).thenReturn(resetTokens);
+        String token = service.forgotVerify(new ForgotPasswordVerifyRequest(user.phone, "012345"));
+        verify(otp).verifyLocked(challenge, "DEMO_PASSWORD_RESET", user.id, "012345");
+        when(resetTokens.getAndDelete(anyString())).thenReturn("demo:" + user.id);
+        service.forgotReset(new ForgotPasswordResetRequest(token, "NewPassword123!"));
+        verify(passwords).encode("NewPassword123!");
+    }
+
+    @Test
+    void olderFlutterWithoutTokenCanOnlyPushToAnEnabledInstallation() {
+        var user = configureFcmRecovery();
+        var device = new PushDevice(user.id, "active-token", "ANDROID", "flutter-app");
+        when(pushDevices.findFirstByUserIdAndEnabledTrueOrderByLastSeenAtDesc(user.id))
+                .thenReturn(Optional.of(device));
+        when(otp.issue(user.id, "DEMO_PASSWORD_RESET", user.id))
+                .thenReturn(new OtpService.Issued(new OtpChallenge(), "102345"));
+        var result = service.forgotRequest(new ForgotPasswordRequest(user.phone));
+        assertEquals(java.util.Map.of("delivery", "FCM"), result);
+        verify(fcm).send(eq(device.fcmToken), anyString(), contains("102345"), anyMap());
+        verifyNoInteractions(otpDelivery, outbox);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "other-user", "unregistered", "transient"})
+    void noEmailOrPlaintextFallbackOnPushFailure(String scenario) {
+        var user = configureFcmRecovery();
+        var device = new PushDevice("other-user".equals(scenario) ? UUID.randomUUID() : user.id,
+                "requested-token", "ANDROID", "flutter-app");
+        when(pushDevices.findByFcmToken(device.fcmToken)).thenReturn(
+                "missing".equals(scenario) ? Optional.empty() : Optional.of(device));
+        when(otp.issue(user.id, "DEMO_PASSWORD_RESET", user.id))
+                .thenReturn(new OtpService.Issued(new OtpChallenge(), "012345"));
+        if ("unregistered".equals(scenario)) {
+            doThrow(new InvalidFcmTokenException("unregistered")).when(fcm)
+                    .send(anyString(), anyString(), anyString(), anyMap());
+        } else if ("transient".equals(scenario)) {
+            doThrow(new IllegalStateException("unavailable")).when(fcm)
+                    .send(anyString(), anyString(), anyString(), anyMap());
+        }
+        var failure = assertThrows(BusinessException.class, () -> service.forgotPhoneRequest(user.phone, device.fcmToken));
+        assertEquals("transient".equals(scenario) ? "OTP_DELIVERY_UNAVAILABLE" : "OTP_FCM_DEVICE_REQUIRED", failure.code());
+        if ("missing".equals(scenario) || "other-user".equals(scenario)) verifyNoInteractions(fcm);
+        verifyNoInteractions(otpDelivery, outbox);
+    }
+
+    @Test
+    void blocksAnotherPushDuringTheResendCooldown() {
+        var user = configureFcmRecovery();
+        var last = new OtpChallenge();
+        last.resendAvailableAt = Instant.now().plusSeconds(45);
+        when(otpRepo.findFirstByUserIdAndPurposeOrderByCreatedAtDesc(user.id, "DEMO_PASSWORD_RESET"))
+                .thenReturn(Optional.of(last));
+        assertEquals("OTP_RESEND_TOO_SOON", assertThrows(BusinessException.class,
+                () -> service.forgotPhoneRequest(user.phone, "token")).code());
+        verifyNoInteractions(otp, fcm, otpDelivery, outbox);
     }
 
     @Test
@@ -144,7 +245,7 @@ class AuthServiceTest {
         service = authService(demoEnvironment(), realOtp);
         demoRegistration(user);
 
-        var response = service.forgotPhoneRequest("0912 345 678");
+        var response = service.forgotPhoneRequest("0912 345 678", null);
         assertEquals("DEMO_RESPONSE", response.get("delivery"));
         var code = response.get("demoOtp");
         assertTrue(code.matches("[0-9]{6}"));
@@ -202,8 +303,8 @@ class AuthServiceTest {
         service = authService(environment, otp);
         switch (scenario) {
             case "disabled", "fcm", "production", "mixed" -> assertEquals(404, assertThrows(
-                    BusinessException.class, () -> service.forgotPhoneRequest(user.phone)).status().value());
-            default -> assertNull(service.forgotPhoneRequest(user.phone));
+                    BusinessException.class, () -> service.forgotPhoneRequest(user.phone, null)).status().value());
+            default -> assertNull(service.forgotPhoneRequest(user.phone, null));
         }
         assertNull(service.forgotRequest(new ForgotPasswordRequest(user.phone)));
         assertEquals("OTP_INVALID", assertThrows(BusinessException.class,
@@ -227,7 +328,7 @@ class AuthServiceTest {
                 case "after-expiry" -> registration.expiresAt = user.createdAt;
             }
         }
-        assertNull(service.forgotPhoneRequest(user.phone));
+        assertNull(service.forgotPhoneRequest(user.phone, null));
         assertNull(service.forgotRequest(new ForgotPasswordRequest(user.phone)));
         assertThrows(BusinessException.class,
                 () -> service.forgotVerify(new ForgotPasswordVerifyRequest(user.phone, "123456")));
@@ -258,7 +359,7 @@ class AuthServiceTest {
         challenge.id = UUID.randomUUID();
         when(otp.issue(user.id, "PASSWORD_RESET", user.id)).thenReturn(new OtpService.Issued(challenge, "012345"));
         when(mapper.writeValueAsString(any())).thenReturn("payload");
-        assertNull(service.forgotPhoneRequest(user.phone));
+        assertNull(service.forgotPhoneRequest(user.phone, null));
         verifyNoInteractions(otp, otpRepo, otpDelivery, outbox);
         assertNull(service.forgotRequest(new ForgotPasswordRequest(user.phone)));
         verify(otpDelivery).stage(challenge.id, "012345");
