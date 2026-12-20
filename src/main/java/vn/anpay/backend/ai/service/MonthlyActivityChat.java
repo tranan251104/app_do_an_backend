@@ -2,6 +2,7 @@ package vn.anpay.backend.ai.service;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import vn.anpay.backend.ai.service.ChatDecision.View;
 import vn.anpay.backend.ai.service.MonthlyChatMemory.Selection;
 import vn.anpay.backend.ai.service.MonthlyChatMemory.Topic;
 import vn.anpay.backend.common.security.CurrentUser;
@@ -9,6 +10,7 @@ import vn.anpay.backend.ledger.repository.LedgerTransactionRepository;
 import vn.anpay.backend.ledger.repository.LedgerTransactionRepository.ActivityGroup;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.NumberFormat;
 import java.time.Clock;
 import java.time.Instant;
@@ -16,32 +18,18 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.EnumSet;
+import java.util.Comparator;
+import java.util.List;
+import java.util.TreeSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 @Service
 class MonthlyActivityChat {
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter PERIOD = DateTimeFormatter.ofPattern("MM/yyyy");
-    private static final Pattern MONTH = Pattern.compile(
-            "\\b(?:(?:trong|vao|cua) )?thang (nay|hien tai|truoc|vua roi|vua qua|roi|qua|\\d{1,2})"
-            + "(?: (?:nam )?(\\d{4}|nay|ngoai))?\\b");
-    private static final Pattern SUBJECT = Pattern.compile(
-            "\\b(thu chi|chi tieu|khoan chi|tien chi|chi phi|chi(?! (?:uu dai|tien ich|xem|hien thi|voucher))"
-            + "|tieu|tien ra|tien vao|thu nhap|tien thu|tien nhan|nhan duoc(?! (?:uu dai|voucher|ma giam gia))"
-            + "|tien ich|dich vu|tinh nang|giao dich|uu dai|khuyen mai|voucher|ma giam gia|hoan tien)\\b");
-    private static final Pattern PERSONAL = Pattern.compile(
-            "\\b(?:thong ke|tong hop|tong ket|bao cao|liet ke|da|cua (?:toi|minh|em)|bao nhieu)\\b");
-    private static final Pattern ADVICE = Pattern.compile(
-            "\\b(?:cach|lam sao|huong dan|nen|meo|quan ly|lap ke hoach|ngan sach|tiet kiem)\\b");
-    private static final Pattern SHORT_FOLLOW_UP = Pattern.compile(
-            "(?:(?:con|vay|the|chi|xem|cho toi xem|thi sao|thi the nao|nua|thi|sao|nao|gi|va|hay|hoac)\\b *){0,12}");
-    private static final Pattern MORE_DATES = Pattern.compile(
-            "\\b(?:thang|tuan|ngay|hom qua|hom nay|quy|tu nam|den nam|\\d+)\\b");
-    private static final String WHICH_REPORT = "Bạn muốn xem thu chi, tiện ích hay ưu đãi đã dùng";
 
     // order.service is supplied by the client. Never echo arbitrary text from payment metadata.
     private static final Set<String> SERVICES = Set.of(
@@ -69,83 +57,91 @@ class MonthlyActivityChat {
         memory.remember(user, null);
     }
 
-    String reply(CurrentUser user, String question) {
-        var period = MONTH.matcher(question);
-        boolean dated = period.find();
-        String remaining = dated ? question.substring(0, period.start()) + " " + question.substring(period.end()) : question;
-        var topics = topics(remaining);
-        boolean brief = SHORT_FOLLOW_UP.matcher(SUBJECT.matcher(remaining).replaceAll(" ").strip()).matches();
-        if (topics.isEmpty() && !(dated && brief)) return null;
-        if (ADVICE.matcher(question).find() || (!dated && question.endsWith(" la gi") && !question.contains("da "))) {
-            return null;
-        }
+    record Context(YearMonth currentMonth, Selection previousReport) {}
 
-        // An explicit subject or month replaces only that part of the previous selection.
-        Selection prior = (topics.isEmpty() || !dated) ? memory.recall(user) : null;
-        if (!dated && !PERSONAL.matcher(question).find() && !(brief && prior != null)) return null;
-        if (topics.isEmpty() && prior != null) topics.addAll(prior.topics());
-        if (MORE_DATES.matcher(remaining).find()) {
-            memory.remember(user, new Selection(null, topics));
-            return "Mình có thể tổng hợp từng tháng. Bạn muốn xem tháng nào trước?";
-        }
-        YearMonth now = YearMonth.now(clock);
-        YearMonth month = now;
-        if (dated) {
-            String value = period.group(1);
-            String year = period.group(2);
-            if (value.matches("\\d+")) {
-                int number = Integer.parseInt(value);
-                if (number < 1 || number > 12) {
-                    memory.remember(user, new Selection(null, topics));
-                    return "Vui lòng chọn tháng từ 1 đến 12.";
-                }
-                int y = switch (year == null ? "nay" : year) {
-                    case "nay" -> now.getYear();
-                    case "ngoai" -> now.getYear() - 1;
-                    default -> Integer.parseInt(year);
-                };
-                month = YearMonth.of(y, number);
-                if (year == null && month.isAfter(now)) month = month.minusYears(1);
-            } else if (!value.equals("nay") && !value.equals("hien tai")) {
-                month = now.minusMonths(1);
-            }
-        } else if (prior != null && prior.month() != null) {
-            month = prior.month();
-        }
-
-        if (month.isAfter(now)) {
-            memory.remember(user, new Selection(null, topics));
-            return "Tháng " + PERIOD.format(month) + " chưa bắt đầu.";
-        }
-        var selection = new Selection(month, topics);
-        if (topics.isEmpty()) {
-            memory.remember(user, selection);
-            return WHICH_REPORT + " trong tháng " + PERIOD.format(month) + "?";
-        }
-        String answer = summarize(user.userId(), month, topics);
-        memory.remember(user, selection);
-        return answer;
+    Context context(CurrentUser user) {
+        return new Context(YearMonth.now(clock), memory.recall(user));
     }
 
-    private static EnumSet<Topic> topics(String question) {
+    String reply(CurrentUser user, ChatDecision decision, YearMonth now) {
+        var report = lookup(user, decision, now);
+        remember(user, List.of(report));
+        return report.text();
+    }
+
+    record Report(Selection selection, String text, BigDecimal income, BigDecimal expense) {}
+
+    void remember(CurrentUser user, List<Report> reports) {
+        if (reports.isEmpty()) {
+            clear(user);
+            return;
+        }
+        var months = new TreeSet<YearMonth>();
         var topics = EnumSet.noneOf(Topic.class);
-        var match = SUBJECT.matcher(question);
-        boolean transactions = false;
-        while (match.find()) {
-            switch (match.group()) {
-                case "tien ich", "dich vu", "tinh nang" -> topics.add(Topic.SERVICES);
-                case "uu dai", "khuyen mai", "voucher", "ma giam gia", "hoan tien" -> topics.add(Topic.PROMOTIONS);
-                case "thu chi" -> topics.addAll(EnumSet.of(Topic.INCOME, Topic.SPENDING));
-                case "giao dich" -> transactions = true;
-                case "tien vao", "thu nhap", "tien thu", "tien nhan", "nhan duoc" -> topics.add(Topic.INCOME);
-                default -> topics.add(Topic.SPENDING);
-            }
+        View view = View.DEFAULT;
+        for (var report : reports) {
+            var selection = report.selection();
+            topics.addAll(selection.topics());
+            if (selection.month() != null) months.add(selection.month());
+            if (selection.view() == View.DETAILS || view == View.DEFAULT) view = selection.view();
         }
-        if (topics.isEmpty() && transactions) topics.addAll(EnumSet.of(Topic.INCOME, Topic.SPENDING));
-        return topics;
+        memory.remember(user, new Selection(months.isEmpty() ? null : months.last(), topics, view,
+                months.size() == 2 ? months.first() : null));
     }
 
-    private String summarize(UUID userId, YearMonth month, Set<Topic> topics) {
+    static YearMonth resolveMonth(String period, YearMonth now) {
+        return switch (period) {
+            case "CURRENT" -> now;
+            case "PREVIOUS" -> now.minusMonths(1);
+            case "INVALID", "MULTIPLE" -> null;
+            default -> numberedMonth(period, now);
+        };
+    }
+
+    Report lookup(CurrentUser user, ChatDecision decision, YearMonth now) {
+        var topics = reportTopics(decision.intent());
+        View view = decision.view();
+        String period = decision.period();
+        YearMonth month = resolveMonth(period, now);
+        if (month == null || month.isAfter(now)) {
+            String message = switch (period) {
+                case "INVALID" -> "Vui lòng chọn tháng từ 1 đến 12.";
+                case "MULTIPLE" -> "Mình có thể so sánh hai tháng. Bạn muốn xem tháng nào?";
+                default -> "Tháng " + PERIOD.format(month) + " chưa bắt đầu.";
+            };
+            return new Report(new Selection(null, topics, view), message, null, null);
+        }
+        var selection = new Selection(month, topics, view);
+        if (topics.isEmpty()) return new Report(selection, decision.answer(), null, null);
+        return summarize(user.userId(), selection);
+    }
+
+    // The provider's period is validated by ChatDecision. An omitted year uses the last started month.
+    private static YearMonth numberedMonth(String period, YearMonth now) {
+        if (period.startsWith("LAST_YEAR-")) {
+            return YearMonth.of(now.getYear() - 1, Integer.parseInt(period.substring("LAST_YEAR-".length())));
+        }
+        if (period.length() > 2) return YearMonth.parse(period);
+        YearMonth month = now.withMonth(Integer.parseInt(period));
+        return month.isAfter(now) ? month.minusYears(1) : month;
+    }
+
+    private static EnumSet<Topic> reportTopics(ChatDecision.Intent intent) {
+        return switch (intent) {
+            case INCOME -> EnumSet.of(Topic.INCOME);
+            case SPENDING -> EnumSet.of(Topic.SPENDING);
+            case CASH_FLOW -> EnumSet.of(Topic.INCOME, Topic.SPENDING);
+            case SERVICES -> EnumSet.of(Topic.SERVICES);
+            case PROMOTIONS -> EnumSet.of(Topic.PROMOTIONS);
+            case MONTH_ONLY -> EnumSet.noneOf(Topic.class);
+            default -> throw new IllegalArgumentException("Expected report intent");
+        };
+    }
+
+    private Report summarize(UUID userId, Selection selection) {
+        var month = selection.month();
+        var topics = selection.topics();
+        var view = selection.view();
         Instant start = month.atDay(1).atStartOfDay(ZONE).toInstant();
         Instant end = month.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
         var money = NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN"));
@@ -153,10 +149,10 @@ class MonthlyActivityChat {
         boolean spending = topics.contains(Topic.SPENDING);
         boolean earnings = topics.contains(Topic.INCOME);
         boolean services = topics.contains(Topic.SERVICES);
+        BigDecimal income = BigDecimal.ZERO;
+        BigDecimal expense = BigDecimal.ZERO;
         if (spending || earnings || services) {
             var items = new LinkedHashMap<String, Item>();
-            BigDecimal income = BigDecimal.ZERO;
-            BigDecimal expense = BigDecimal.ZERO;
             for (var group : ledger.summarizeActivity(userId, start, end)) {
                 boolean out = group.getOutgoing();
                 if (out) expense = expense.add(group.getTotal());
@@ -166,21 +162,52 @@ class MonthlyActivityChat {
                 if (!requestedDirection && !usedService) continue;
                 items.merge(label(group), new Item(group.getUses(), group.getTotal()), Item::plus);
             }
-            if (earnings) reply.append(", tổng thu ").append(money.format(income)).append(" VND");
-            if (spending) reply.append(", tổng chi ").append(money.format(expense)).append(" VND");
-            if (services) {
+            if (earnings) reply.append(", bạn có tổng thu ").append(money.format(income)).append(" VND");
+            if (spending) reply.append(earnings ? " và tổng chi " : ", bạn có tổng chi ")
+                    .append(money.format(expense)).append(" VND");
+            if (earnings && spending) {
+                BigDecimal net = income.subtract(expense);
+                reply.append(".\nChênh lệch ").append(net.signum() > 0 ? "+" : "")
+                        .append(money.format(net)).append(" VND");
+            }
+            if (services && view == View.TOTALS && !items.isEmpty()) {
+                reply.append(earnings ? "\nSố nhóm giao dịch thành công" : "\nSố nhóm tiện ích đã dùng")
+                        .append(" là ").append(items.size()).append(".");
+            } else if (services) {
                 if (items.isEmpty()) reply.append(", chưa ghi nhận tiện ích nào có giao dịch thành công.");
                 else reply.append(earnings ? "\nGiao dịch thành công" : "\nTiện ích có giao dịch thành công");
-            } else if (items.isEmpty()) reply.append(". Không có giao dịch thành công phù hợp.");
-            else reply.append(".");
-            items.forEach((name, item) -> reply.append("\n• ").append(name).append(" · ").append(item.uses())
-                    .append(" lần · ").append(money.format(item.amount())).append(" VND"));
-            if (services && !items.isEmpty()) reply.append("\nCác lần chỉ mở tiện ích không được ghi nhận.");
+            } else {
+                reply.append(".");
+                if (items.isEmpty()) {
+                    if (earnings && spending) reply.append("\nChưa có giao dịch thành công trong tháng này.");
+                    else reply.append(earnings ? "\nChưa ghi nhận tiền vào." : "\nChưa ghi nhận tiền ra.");
+                }
+            }
+            if (view != View.TOTALS) {
+                BigDecimal total = earnings ? income : expense;
+                boolean showShare = view == View.DETAILS && !services && spending != earnings && total.signum() > 0;
+                items.entrySet().stream().sorted(java.util.Map.Entry.comparingByValue(
+                        Comparator.comparing(Item::amount).reversed())).forEach(entry -> {
+                    var item = entry.getValue();
+                    reply.append("\n• ").append(entry.getKey()).append(" · ").append(item.uses())
+                            .append(" lần · ").append(money.format(item.amount())).append(" VND");
+                    if (showShare) reply.append(" (").append(percent(item.amount(), total)).append(")");
+                });
+            }
+            if (services && !items.isEmpty() && view != View.TOTALS) {
+                reply.append("\nCác lần chỉ mở tiện ích không được ghi nhận.");
+            }
         }
         if (topics.contains(Topic.PROMOTIONS)) {
             var promotions = ledger.summarizePromotions(userId, start, end);
-            if (promotions.isEmpty()) reply.append("\nChưa ghi nhận ưu đãi nào được áp dụng thành công.");
-            else reply.append("\n\nƯu đãi đã dùng trong giao dịch demo");
+            if (promotions.isEmpty()) return new Report(selection,
+                    reply.append("\nChưa ghi nhận ưu đãi nào được áp dụng thành công.").toString(), null, null);
+            if (view == View.TOTALS) {
+                long uses = promotions.stream().mapToLong(p -> p.getUses()).sum();
+                return new Report(selection, reply.append("\nBạn đã dùng ưu đãi ").append(uses)
+                        .append(" lần trong giao dịch demo.").toString(), null, null);
+            }
+            reply.append("\n\nƯu đãi đã dùng trong giao dịch demo");
             for (var promotion : promotions) {
                 reply.append("\n• ").append(promotion.getTitle()).append(" · ").append(promotion.getUses()).append(" lần");
                 if (promotion.getDiscount().signum() > 0) {
@@ -191,7 +218,48 @@ class MonthlyActivityChat {
                 }
             }
         }
-        return reply.toString();
+        return new Report(selection, reply.toString(), earnings ? income : null, spending ? expense : null);
+    }
+
+    private static String percent(BigDecimal amount, BigDecimal base) {
+        return amount.movePointRight(2).divide(base, 1, RoundingMode.HALF_UP)
+                .stripTrailingZeros().toPlainString().replace('.', ',') + "%";
+    }
+
+    static String compare(List<Report> reports, YearMonth currentMonth) {
+        var months = new TreeSet<YearMonth>();
+        for (var report : reports) {
+            if (report.selection().month() != null) months.add(report.selection().month());
+        }
+        if (months.size() != 2) return "";
+        var summary = new StringBuilder();
+        for (boolean incoming : new boolean[]{true, false}) {
+            BigDecimal earlier = null;
+            BigDecimal later = null;
+            for (var report : reports) {
+                var amount = incoming ? report.income() : report.expense();
+                if (amount == null) continue;
+                if (months.first().equals(report.selection().month())) earlier = amount;
+                else later = amount;
+            }
+            if (earlier == null || later == null) continue;
+            if (summary.isEmpty()) summary.append("Tháng ").append(PERIOD.format(months.last()))
+                    .append(" so với tháng ").append(PERIOD.format(months.first()));
+            var delta = later.subtract(earlier);
+            summary.append(incoming ? "\n• Tiền vào " : "\n• Tiền ra ");
+            if (delta.signum() == 0) {
+                summary.append("không đổi.");
+                continue;
+            }
+            summary.append(delta.signum() > 0 ? "tăng " : "giảm ")
+                    .append(NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")).format(delta.abs())).append(" VND");
+            if (earlier.signum() > 0) summary.append(" (").append(percent(delta.abs(), earlier)).append(")");
+            summary.append(".");
+        }
+        if (!summary.isEmpty() && months.last().equals(currentMonth)) {
+            summary.append("\nTháng này mới tính đến hôm nay, còn tháng đối chiếu được tính cả tháng.");
+        }
+        return summary.toString();
     }
 
     private record Item(long uses, BigDecimal amount) {
