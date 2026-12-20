@@ -2,15 +2,20 @@ package vn.anpay.backend.ai.service;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import vn.anpay.backend.ai.service.MonthlyChatMemory.Selection;
+import vn.anpay.backend.ai.service.MonthlyChatMemory.Topic;
+import vn.anpay.backend.common.security.CurrentUser;
 import vn.anpay.backend.ledger.repository.LedgerTransactionRepository;
 import vn.anpay.backend.ledger.repository.LedgerTransactionRepository.ActivityGroup;
 
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Set;
@@ -25,20 +30,18 @@ class MonthlyActivityChat {
             "\\b(?:(?:trong|vao|cua) )?thang (nay|hien tai|truoc|vua roi|vua qua|roi|qua|\\d{1,2})"
             + "(?: (?:nam )?(\\d{4}|nay|ngoai))?\\b");
     private static final Pattern SUBJECT = Pattern.compile(
-            "\\b(thu chi|chi tieu|khoan chi|tien chi|chi phi|chi|tieu|tien ra|tien vao|thu nhap"
-            + "|tien thu|tien nhan|nhan duoc|tien ich|dich vu|tinh nang|giao dich)\\b");
-    private static final Pattern REQUEST = Pattern.compile(
-            "\\b(?:nho ban|ban co the|ban hay|vui long|lam on|giup|dum|ho|cho|xem|hoi|biet|muon|can"
-            + "|thong ke|tong hop|tong ket|bao cao|liet ke|kiem tra|tra cuu|phan tich|tinh|tong cong|tong"
-            + "|toi|minh|em|chinh|ca nhan|cua|da|het|dung|su dung|thuc hien|co|nhung|cac|khoan|so tien"
-            + "|bao nhieu|tien|la|gi|nao|ra sao|nhu the nao|tren|trong|qua|ung dung|app|anpay|vi"
-            + "|nhe|voi|a|khong|duoc|vay|roi|the|di|tat ca|toan bo|bao gom|bao nhieu lan|lan|nhu nao|tung|ma)\\b");
+            "\\b(thu chi|chi tieu|khoan chi|tien chi|chi phi|chi(?! (?:uu dai|tien ich|xem|hien thi|voucher))"
+            + "|tieu|tien ra|tien vao|thu nhap|tien thu|tien nhan|nhan duoc(?! (?:uu dai|voucher|ma giam gia))"
+            + "|tien ich|dich vu|tinh nang|giao dich|uu dai|khuyen mai|voucher|ma giam gia|hoan tien)\\b");
     private static final Pattern PERSONAL = Pattern.compile(
             "\\b(?:thong ke|tong hop|tong ket|bao cao|liet ke|da|cua (?:toi|minh|em)|bao nhieu)\\b");
     private static final Pattern ADVICE = Pattern.compile(
             "\\b(?:cach|lam sao|huong dan|nen|meo|quan ly|lap ke hoach|ngan sach|tiet kiem)\\b");
-    private static final String EXAMPLE = "Bạn muốn xem tháng nào? Ví dụ “Thống kê chi tiêu tháng 11” "
-            + "hoặc “Tháng này tôi đã dùng những tiện ích gì?”.";
+    private static final Pattern SHORT_FOLLOW_UP = Pattern.compile(
+            "(?:(?:con|vay|the|chi|xem|cho toi xem|thi sao|thi the nao|nua|thi|sao|nao|gi|va|hay|hoac)\\b *){0,12}");
+    private static final Pattern MORE_DATES = Pattern.compile(
+            "\\b(?:thang|tuan|ngay|hom qua|hom nay|quy|tu nam|den nam|\\d+)\\b");
+    private static final String WHICH_REPORT = "Bạn muốn xem thu chi, tiện ích hay ưu đãi đã dùng";
 
     // order.service is supplied by the client. Never echo arbitrary text from payment metadata.
     private static final Set<String> SERVICES = Set.of(
@@ -48,37 +51,42 @@ class MonthlyActivityChat {
             "Đơn hàng ưu đãi", "Mua vé số", "Vé máy bay", "Vé tàu", "Vé xe khách", "Taxi", "Thuê xe");
 
     private final LedgerTransactionRepository ledger;
+    private final MonthlyChatMemory memory;
     private final Clock clock;
 
     @Autowired
-    MonthlyActivityChat(LedgerTransactionRepository ledger) {
-        this(ledger, Clock.system(ZONE));
+    MonthlyActivityChat(LedgerTransactionRepository ledger, MonthlyChatMemory memory) {
+        this(ledger, memory, Clock.system(ZONE));
     }
 
-    MonthlyActivityChat(LedgerTransactionRepository ledger, Clock clock) {
+    MonthlyActivityChat(LedgerTransactionRepository ledger, MonthlyChatMemory memory, Clock clock) {
         this.ledger = ledger;
+        this.memory = memory;
         this.clock = clock.withZone(ZONE);
     }
 
-    String reply(UUID userId, String question) {
-        var subject = SUBJECT.matcher(question);
-        if (!subject.find() || ADVICE.matcher(question).find()) return null;
+    void clear(CurrentUser user) {
+        memory.remember(user, null);
+    }
+
+    String reply(CurrentUser user, String question) {
         var period = MONTH.matcher(question);
         boolean dated = period.find();
-        if (!dated && !PERSONAL.matcher(question).find()) return null;
-        var report = switch (subject.group()) {
-            case "tien ich", "dich vu", "tinh nang" -> Report.SERVICES;
-            case "thu chi", "giao dich" -> Report.BOTH;
-            case "tien vao", "thu nhap", "tien thu", "tien nhan", "nhan duoc" -> Report.INCOME;
-            default -> Report.SPENDING;
-        };
-        // Accept the period before or after the subject. Don't silently drop names,
-        // extra date ranges or filters that would change the meaning of a total.
         String remaining = dated ? question.substring(0, period.start()) + " " + question.substring(period.end()) : question;
-        remaining = SUBJECT.matcher(remaining).replaceFirst(" ");
-        if (!REQUEST.matcher(remaining).replaceAll(" ").isBlank()) {
-            if (dated || question.contains("thong ke")) return EXAMPLE;
+        var topics = topics(remaining);
+        boolean brief = SHORT_FOLLOW_UP.matcher(SUBJECT.matcher(remaining).replaceAll(" ").strip()).matches();
+        if (topics.isEmpty() && !(dated && brief)) return null;
+        if (ADVICE.matcher(question).find() || (!dated && question.endsWith(" la gi") && !question.contains("da "))) {
             return null;
+        }
+
+        // An explicit subject or month replaces only that part of the previous selection.
+        Selection prior = (topics.isEmpty() || !dated) ? memory.recall(user) : null;
+        if (!dated && !PERSONAL.matcher(question).find() && !(brief && prior != null)) return null;
+        if (topics.isEmpty() && prior != null) topics.addAll(prior.topics());
+        if (MORE_DATES.matcher(remaining).find()) {
+            memory.remember(user, new Selection(null, topics));
+            return "Mình có thể tổng hợp từng tháng. Bạn muốn xem tháng nào trước?";
         }
         YearMonth now = YearMonth.now(clock);
         YearMonth month = now;
@@ -87,7 +95,10 @@ class MonthlyActivityChat {
             String year = period.group(2);
             if (value.matches("\\d+")) {
                 int number = Integer.parseInt(value);
-                if (number < 1 || number > 12) return "Vui lòng chọn tháng từ 1 đến 12.";
+                if (number < 1 || number > 12) {
+                    memory.remember(user, new Selection(null, topics));
+                    return "Vui lòng chọn tháng từ 1 đến 12.";
+                }
                 int y = switch (year == null ? "nay" : year) {
                     case "nay" -> now.getYear();
                     case "ngoai" -> now.getYear() - 1;
@@ -95,47 +106,91 @@ class MonthlyActivityChat {
                 };
                 month = YearMonth.of(y, number);
                 if (year == null && month.isAfter(now)) month = month.minusYears(1);
-            } else if (year != null) {
-                return EXAMPLE;
             } else if (!value.equals("nay") && !value.equals("hien tai")) {
                 month = now.minusMonths(1);
             }
+        } else if (prior != null && prior.month() != null) {
+            month = prior.month();
         }
-        if (month.isAfter(now)) return "Tháng " + PERIOD.format(month) + " chưa bắt đầu.";
-        return summarize(userId, month, report);
+
+        if (month.isAfter(now)) {
+            memory.remember(user, new Selection(null, topics));
+            return "Tháng " + PERIOD.format(month) + " chưa bắt đầu.";
+        }
+        var selection = new Selection(month, topics);
+        if (topics.isEmpty()) {
+            memory.remember(user, selection);
+            return WHICH_REPORT + " trong tháng " + PERIOD.format(month) + "?";
+        }
+        String answer = summarize(user.userId(), month, topics);
+        memory.remember(user, selection);
+        return answer;
     }
 
-    private enum Report { SPENDING, INCOME, BOTH, SERVICES }
+    private static EnumSet<Topic> topics(String question) {
+        var topics = EnumSet.noneOf(Topic.class);
+        var match = SUBJECT.matcher(question);
+        boolean transactions = false;
+        while (match.find()) {
+            switch (match.group()) {
+                case "tien ich", "dich vu", "tinh nang" -> topics.add(Topic.SERVICES);
+                case "uu dai", "khuyen mai", "voucher", "ma giam gia", "hoan tien" -> topics.add(Topic.PROMOTIONS);
+                case "thu chi" -> topics.addAll(EnumSet.of(Topic.INCOME, Topic.SPENDING));
+                case "giao dich" -> transactions = true;
+                case "tien vao", "thu nhap", "tien thu", "tien nhan", "nhan duoc" -> topics.add(Topic.INCOME);
+                default -> topics.add(Topic.SPENDING);
+            }
+        }
+        if (topics.isEmpty() && transactions) topics.addAll(EnumSet.of(Topic.INCOME, Topic.SPENDING));
+        return topics;
+    }
 
-    private String summarize(UUID userId, YearMonth month, Report report) {
-        var groups = ledger.summarizeActivity(userId, month.atDay(1).atStartOfDay(ZONE).toInstant(),
-                month.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant());
-        var items = new LinkedHashMap<String, Item>();
-        BigDecimal income = BigDecimal.ZERO;
-        BigDecimal expense = BigDecimal.ZERO;
-        for (var group : groups) {
-            boolean out = group.getOutgoing();
-            if ((report == Report.SPENDING && !out) || (report == Report.INCOME && out)) continue;
-            if (report == Report.SERVICES && !out && !"TOP_UP".equals(group.getKind())) continue;
-            if (out) expense = expense.add(group.getTotal());
-            else income = income.add(group.getTotal());
-            items.merge(label(group), new Item(group.getUses(), group.getTotal()), Item::plus);
-        }
-        String date = PERIOD.format(month);
+    private String summarize(UUID userId, YearMonth month, Set<Topic> topics) {
+        Instant start = month.atDay(1).atStartOfDay(ZONE).toInstant();
+        Instant end = month.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
         var money = NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN"));
-        var reply = new StringBuilder("Tháng ").append(date);
-        if (report == Report.SERVICES) {
-            if (items.isEmpty()) return "Tháng " + date + " chưa ghi nhận tiện ích nào có giao dịch thành công.";
-            reply.append(", bạn đã dùng các tiện ích sau theo lịch sử giao dịch thành công.");
-        } else {
-            if (report != Report.SPENDING) reply.append(", tổng thu ").append(money.format(income)).append(" VND");
-            if (report != Report.INCOME) reply.append(", tổng chi ").append(money.format(expense)).append(" VND");
-            reply.append(".");
-            if (items.isEmpty()) return reply + " Không có giao dịch thành công phù hợp.";
+        var reply = new StringBuilder("Tháng ").append(PERIOD.format(month));
+        boolean spending = topics.contains(Topic.SPENDING);
+        boolean earnings = topics.contains(Topic.INCOME);
+        boolean services = topics.contains(Topic.SERVICES);
+        if (spending || earnings || services) {
+            var items = new LinkedHashMap<String, Item>();
+            BigDecimal income = BigDecimal.ZERO;
+            BigDecimal expense = BigDecimal.ZERO;
+            for (var group : ledger.summarizeActivity(userId, start, end)) {
+                boolean out = group.getOutgoing();
+                if (out) expense = expense.add(group.getTotal());
+                else income = income.add(group.getTotal());
+                boolean requestedDirection = out ? spending : earnings;
+                boolean usedService = services && (out || "TOP_UP".equals(group.getKind()));
+                if (!requestedDirection && !usedService) continue;
+                items.merge(label(group), new Item(group.getUses(), group.getTotal()), Item::plus);
+            }
+            if (earnings) reply.append(", tổng thu ").append(money.format(income)).append(" VND");
+            if (spending) reply.append(", tổng chi ").append(money.format(expense)).append(" VND");
+            if (services) {
+                if (items.isEmpty()) reply.append(", chưa ghi nhận tiện ích nào có giao dịch thành công.");
+                else reply.append(earnings ? "\nGiao dịch thành công" : "\nTiện ích có giao dịch thành công");
+            } else if (items.isEmpty()) reply.append(". Không có giao dịch thành công phù hợp.");
+            else reply.append(".");
+            items.forEach((name, item) -> reply.append("\n• ").append(name).append(" · ").append(item.uses())
+                    .append(" lần · ").append(money.format(item.amount())).append(" VND"));
+            if (services && !items.isEmpty()) reply.append("\nCác lần chỉ mở tiện ích không được ghi nhận.");
         }
-        items.forEach((name, item) -> reply.append("\n• ").append(name).append(" · ").append(item.uses())
-                .append(" lần · ").append(money.format(item.amount())).append(" VND"));
-        if (report == Report.SERVICES) reply.append("\nCác lần chỉ mở tiện ích không được ghi nhận.");
+        if (topics.contains(Topic.PROMOTIONS)) {
+            var promotions = ledger.summarizePromotions(userId, start, end);
+            if (promotions.isEmpty()) reply.append("\nChưa ghi nhận ưu đãi nào được áp dụng thành công.");
+            else reply.append("\n\nƯu đãi đã dùng trong giao dịch demo");
+            for (var promotion : promotions) {
+                reply.append("\n• ").append(promotion.getTitle()).append(" · ").append(promotion.getUses()).append(" lần");
+                if (promotion.getDiscount().signum() > 0) {
+                    reply.append(" · giảm ").append(money.format(promotion.getDiscount())).append(" VND");
+                }
+                if (promotion.getCashback().signum() > 0) {
+                    reply.append(" · hoàn ").append(money.format(promotion.getCashback())).append(" VND");
+                }
+            }
+        }
         return reply.toString();
     }
 

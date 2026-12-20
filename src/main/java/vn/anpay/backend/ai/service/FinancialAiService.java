@@ -1,11 +1,11 @@
 package vn.anpay.backend.ai.service;
 
 import org.springframework.stereotype.Service;
+import vn.anpay.backend.common.security.CurrentUser;
 
 import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
 import java.util.regex.Pattern;
 
 @Service
@@ -40,16 +40,20 @@ public class FinancialAiService {
         this.openAi = openAi;
     }
 
-    public String chat(UUID userId, String userMessage) {
+    public String chat(CurrentUser user, String userMessage) {
         String question = normalize(userMessage);
         String guidance = WalletChatPolicy.localReply(userMessage, question);
         if (guidance != null) return guidance;
         // Check the full message for private values before removing conversational phrases.
         String request = POLITE_END.matcher(POLITE_START.matcher(question).replaceFirst("")).replaceFirst("");
-        String personal = accounts.reply(userId, request);
-        if (personal != null) return personal;
-        String report = activity.reply(userId, request);
+        String personal = accounts.reply(user.userId(), request);
+        if (personal != null) {
+            activity.clear(user);
+            return personal;
+        }
+        String report = activity.reply(user, request);
         if (report != null) return report;
+        activity.clear(user);
         String navigation = WalletChatPolicy.navigationHelp(question);
         if (navigation != null) return navigation;
         if (WALLET_QUESTIONS.contains(question)) {

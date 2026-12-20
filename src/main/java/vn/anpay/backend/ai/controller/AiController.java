@@ -42,7 +42,7 @@ public class AiController {
         if (request.message.length() > 4000) {
             throw new BusinessException("BAD_REQUEST", "Tin nhắn không được quá 4000 ký tự.", HttpStatus.BAD_REQUEST);
         }
-        String reply = aiService.chat(currentUser.userId(), request.message);
+        String reply = aiService.chat(currentUser, request.message);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(new AiChatResponse(reply)));
     }
 

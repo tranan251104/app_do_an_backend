@@ -19,7 +19,8 @@ final class WalletChatPolicy {
     private static final Pattern ACCOUNT_DATA = Pattern.compile(
             "\\b(?:tai khoan|stk|vi|so du|giao dich|thong tin ca nhan|so dien thoai|sdt"
             + "|email|mail|cccd|can cuoc|nguoi dung|ho so|ten|dia chi|ngay sinh|gioi tinh|ngan hang"
-            + "|chi tieu|thu chi|khoan chi|thu nhap|tien ich|dich vu|tinh nang|da chi|da tieu)\\b");
+            + "|chi tieu|thu chi|khoan chi|thu nhap|tien ich|dich vu|tinh nang|da chi|da tieu"
+            + "|uu dai|khuyen mai|voucher|ma giam gia|hoan tien)\\b");
     // Diacritic folding turns the name “Minh” into the same token as the pronoun “mình”.
     private static final Pattern NAMED_OWNER = Pattern.compile(
             "(?U)\\b(?iu:của|cua|tài khoản|tai khoan|ví)\\s+"

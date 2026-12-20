@@ -11,6 +11,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.ObjectMapper;
 import vn.anpay.backend.common.exception.BusinessException;
+import vn.anpay.backend.common.security.CurrentUser;
 
 import java.io.IOException;
 import java.util.UUID;
@@ -50,7 +51,7 @@ class OpenAiClientTest {
                             {"type":"output_text","text":"Theo dõi đều đặn."}]}]}
                         """, MediaType.APPLICATION_JSON));
         var service = new FinancialAiService(mock(AccountChatService.class), mock(MonthlyActivityChat.class), client);
-        assertThat(service.chat(UUID.randomUUID(), "Mình tên An, thu nhập 12 triệu thì lập ngân sách ra sao?"))
+        assertThat(service.chat(new CurrentUser(UUID.randomUUID(), UUID.randomUUID()), "Mình tên An, thu nhập 12 triệu thì lập ngân sách ra sao?"))
                 .isEqualTo("Chia ngân sách theo mục.\nTheo dõi đều đặn.");
         server.verify();
     }
