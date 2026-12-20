@@ -64,6 +64,32 @@ public interface LedgerTransactionRepository extends JpaRepository<LedgerTransac
                                           @Param("startAt") Instant startAt,
                                           @Param("endAt") Instant endAt);
 
+    interface UsedPromotion {
+        String getTitle();
+        long getUses();
+        java.math.BigDecimal getDiscount();
+        java.math.BigDecimal getCashback();
+    }
+
+    // Only a completed checkout counts. Use the amounts recorded at checkout even
+    // if the catalog entry has since expired, changed or been removed.
+    @Query(value = """
+        SELECT COALESCE(p.title, 'Ưu đãi đã áp dụng') AS title, COUNT(*) AS uses,
+               COALESCE(SUM(CAST(tx.metadata -> 'quote' ->> 'discount' AS numeric)), 0) AS discount,
+               COALESCE(SUM(CAST(tx.metadata -> 'quote' ->> 'cashback' AS numeric)), 0) AS cashback
+        FROM wallets w
+        JOIN ledger_transactions tx ON tx.sender_wallet_id = w.id
+        LEFT JOIN promotions p ON CAST(p.id AS text) = (tx.metadata -> 'order' ->> 'promotionId')
+        WHERE w.user_id = :userId AND tx.status = 'COMPLETED' AND tx.type = 'UTILITY_DEMO'
+          AND tx.created_at >= :startAt AND tx.created_at < :endAt
+          AND NULLIF(tx.metadata -> 'order' ->> 'promotionId', '') IS NOT NULL
+        GROUP BY tx.metadata -> 'order' ->> 'promotionId', p.title
+        ORDER BY uses DESC, title
+        """, nativeQuery = true)
+    List<UsedPromotion> summarizePromotions(@Param("userId") UUID userId,
+                                            @Param("startAt") Instant startAt,
+                                            @Param("endAt") Instant endAt);
+
     @Query(value = """
         SELECT lt.*
         FROM ledger_transactions lt

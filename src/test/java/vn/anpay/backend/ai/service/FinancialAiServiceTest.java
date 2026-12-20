@@ -1,11 +1,16 @@
 package vn.anpay.backend.ai.service;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import tools.jackson.databind.ObjectMapper;
+import vn.anpay.backend.common.security.CurrentUser;
 import vn.anpay.backend.ledger.repository.LedgerTransactionRepository;
 import vn.anpay.backend.ledger.repository.LedgerTransactionRepository.ActivityGroup;
 import vn.anpay.backend.transaction.dto.TransactionResponse;
@@ -19,9 +24,11 @@ import vn.anpay.backend.withdrawal.service.LinkedBankAccountService;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -37,9 +44,25 @@ class FinancialAiServiceTest {
     private final LinkedBankAccountService banks = mock(LinkedBankAccountService.class);
     private final LedgerTransactionRepository ledger = mock(LedgerTransactionRepository.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-30T17:00:00Z"), ZoneOffset.UTC);
+    private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+    private final MonthlyChatMemory memory = new MonthlyChatMemory(redis, new ObjectMapper());
     private final FinancialAiService service = new FinancialAiService(
-            new AccountChatService(wallets, users, transactions, banks), new MonthlyActivityChat(ledger, clock), openAi);
+            new AccountChatService(wallets, users, transactions, banks), new MonthlyActivityChat(ledger, memory, clock), openAi);
     private final UUID userId = UUID.randomUUID();
+    private final CurrentUser user = new CurrentUser(userId, UUID.randomUUID());
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void simulateSessionCache() {
+        var values = new HashMap<String, String>();
+        ValueOperations<String, String> ops = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(ops);
+        when(ops.get(anyString())).thenAnswer(call -> values.get(call.getArgument(0, String.class)));
+        doAnswer(call -> values.put(call.getArgument(0), call.getArgument(1)))
+                .when(ops).set(anyString(), anyString(), eq(Duration.ofMinutes(10)));
+        when(redis.delete(anyString())).thenAnswer(call -> values.remove(call.getArgument(0, String.class)) != null);
+    }
+
     private static final Instant NOV = Instant.parse("2026-10-31T17:00:00Z");
     private static final Instant DEC = Instant.parse("2026-11-30T17:00:00Z");
     private static final Instant JAN = Instant.parse("2026-12-31T17:00:00Z");
@@ -68,7 +91,7 @@ class FinancialAiServiceTest {
                 group("INTERNAL_TRANSFER", null, true, 70, 350000),
                 group("UTILITY_DEMO", "Tiền điện", true, 1, 70000));
         when(ledger.summarizeActivity(userId, NOV, DEC)).thenReturn(groups);
-        assertThat(service.chat(userId, question)).contains("11/2026", "tổng chi 420.000 VND",
+        assertThat(service.chat(user, question)).contains("11/2026", "tổng chi 420.000 VND",
                 "Chuyển tiền AnPay · 70 lần", "Tiền điện").doesNotContain("500.000", "Nạp tiền");
         verify(ledger).summarizeActivity(userId, NOV, DEC);
         verifyNoInteractions(wallets, users, transactions, banks, openAi);
@@ -86,10 +109,75 @@ class FinancialAiServiceTest {
                 group("INTERNAL_TRANSFER", null, false, 1, 900000),
                 group("TOP_UP", null, false, 1, 200000));
         when(ledger.summarizeActivity(userId, DEC, JAN)).thenReturn(groups);
-        assertThat(service.chat(userId, question)).contains("12/2026", "Nạp tiền điện thoại (demo) · 2 lần",
+        assertThat(service.chat(user, question)).contains("12/2026", "Nạp tiền điện thoại (demo) · 2 lần",
                 "Tiền nước", "Nạp tiền vào ví", "Tiện ích khác", "chỉ mở")
                 .doesNotContain("900.000", "private@", "Nhận tiền");
         verifyNoInteractions(wallets, users, transactions, banks, openAi);
+    }
+
+    @Test
+    void followsScreenshotAndCarriesBothSubjectsIntoTheNextMonth() {
+        var november = List.of(group("EXTERNAL_BANK_TRANSFER", null, true, 2, 20000));
+        var december = List.of(group("UTILITY_DEMO", "Tiền điện", true, 1, 80000));
+        var promo = mock(LedgerTransactionRepository.UsedPromotion.class);
+        when(promo.getTitle()).thenReturn("Ưu đãi cuối tuần");
+        when(promo.getUses()).thenReturn(2L);
+        when(promo.getDiscount()).thenReturn(BigDecimal.valueOf(20000));
+        when(promo.getCashback()).thenReturn(BigDecimal.valueOf(5000));
+        when(ledger.summarizeActivity(userId, NOV, DEC)).thenReturn(november);
+        when(ledger.summarizeActivity(userId, DEC, JAN)).thenReturn(december);
+        when(ledger.summarizePromotions(userId, DEC, JAN)).thenReturn(List.of(promo));
+
+        assertThat(service.chat(user, "tôi muốn hỏi chi tiêu tháng 11 của tôi"))
+                .contains("11/2026", "tổng chi 20.000 VND", "2 lần");
+        var answer = service.chat(user, "tháng 12 tôi đã dùng những tiện ích hay ưu đãi nào");
+        assertThat(answer).contains("12/2026", "Tiền điện", "Ưu đãi cuối tuần · 2 lần",
+                "giảm 20.000 VND", "hoàn 5.000 VND").doesNotContain("tháng nào", "tổng chi");
+        assertThat(service.chat(user, "tháng 12")).isEqualTo(answer);
+        assertThat(service.chat(user, "Còn tháng 11 thì sao?")).contains("Chuyển tiền ngân hàng",
+                "Chưa ghi nhận ưu đãi").doesNotContain("Ưu đãi cuối tuần");
+        assertThat(service.chat(user, "Còn ưu đãi thì sao?")).contains("11/2026", "Chưa ghi nhận ưu đãi")
+                .doesNotContain("Chuyển tiền");
+        assertThat(service.chat(user, "Chỉ ưu đãi tháng 12")).contains("Ưu đãi cuối tuần")
+                .doesNotContain("Tiền điện", "tổng chi");
+        verifyNoInteractions(wallets, users, transactions, banks, openAi);
+    }
+
+    @Test
+    void monthAndTopicCanArriveInEitherOrderWithoutMixingSessions() {
+        assertThat(service.chat(user, "Tháng 11")).contains("11/2026", "Bạn muốn xem");
+        assertThat(service.chat(user, "Ưu đãi")).contains("11/2026", "Chưa ghi nhận ưu đãi");
+        assertThat(service.chat(new CurrentUser(userId, UUID.randomUUID()), "Tháng 12")).contains("Bạn muốn xem");
+        assertThat(service.chat(new CurrentUser(UUID.randomUUID(), user.sessionId()), "Tháng 12")).contains("Bạn muốn xem");
+        verify(ledger).summarizePromotions(userId, NOV, DEC);
+        verifyNoMoreInteractions(ledger);
+        verifyNoInteractions(openAi);
+    }
+
+    @Test
+    void fullQuestionStillWorksWithoutRedis() {
+        when(redis.opsForValue()).thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("offline"));
+        assertThat(service.chat(user, "Những tiện ích và ưu đãi tôi đã dùng trong tháng 12 là gì?"))
+                .contains("12/2026", "chưa ghi nhận tiện ích", "Chưa ghi nhận ưu đãi");
+        assertThat(service.chat(user, "tháng 12")).contains("Bạn muốn xem");
+        verifyNoInteractions(openAi);
+    }
+
+    @Test
+    void unrelatedConversationResetsTheMonthlyTopic() {
+        service.chat(user, "Thống kê chi tiêu tháng 11");
+        when(openAi.generateContent("Chào bạn")).thenReturn("Chào bạn!");
+        assertThat(service.chat(user, "Chào bạn")).isEqualTo("Chào bạn!");
+        assertThat(service.chat(user, "tháng 12")).contains("Bạn muốn xem");
+        verify(ledger).summarizeActivity(userId, NOV, DEC);
+        verifyNoMoreInteractions(ledger);
+    }
+
+    @Test
+    void clarificationKeepsRequestedTopics() {
+        assertThat(service.chat(user, "Tiện ích và ưu đãi tháng 13")).contains("1 đến 12");
+        assertThat(service.chat(user, "Tháng 11")).contains("11/2026", "chưa ghi nhận tiện ích", "Chưa ghi nhận ưu đãi");
+        verifyNoInteractions(openAi);
     }
 
     @Test
@@ -97,27 +185,27 @@ class FinancialAiServiceTest {
         var groups = List.of(
                 group("TOP_UP", null, false, 1, 500000), group("LUCKY_MONEY", null, true, 2, 20000));
         when(ledger.summarizeActivity(userId, DEC, JAN)).thenReturn(groups);
-        assertThat(service.chat(userId, "Thống kê thu chi tháng này"))
+        assertThat(service.chat(user, "Thống kê thu chi tháng này"))
                 .contains("tổng thu 500.000 VND", "tổng chi 20.000 VND");
         verifyNoInteractions(openAi);
     }
 
     @Test
     void handlesMissingDataAndUnsupportedPeriodsLocally() {
-        assertThat(service.chat(userId, "Tháng 13 tôi đã chi bao nhiêu?")).contains("1 đến 12");
-        assertThat(service.chat(userId, "Thống kê chi tiêu tháng 1/2027")).contains("chưa bắt đầu");
-        assertThat(service.chat(userId, "Chi tiêu tháng 10 và tháng 11")).contains("tháng nào");
+        assertThat(service.chat(user, "Tháng 13 tôi đã chi bao nhiêu?")).contains("1 đến 12");
+        assertThat(service.chat(user, "Thống kê chi tiêu tháng 1/2027")).contains("chưa bắt đầu");
+        assertThat(service.chat(user, "Chi tiêu tháng 10 và tháng 11")).contains("tháng nào");
         verifyNoInteractions(ledger);
-        assertThat(service.chat(userId, "Tháng này tôi đã dùng dịch vụ gì?")).contains("chưa ghi nhận");
-        assertThat(service.chat(userId, "Chi tiêu tháng 11")).contains("tổng chi 0 VND");
+        assertThat(service.chat(user, "Tháng này tôi đã dùng dịch vụ gì?")).contains("chưa ghi nhận");
+        assertThat(service.chat(user, "Chi tiêu tháng 11")).contains("tổng chi 0 VND");
         verifyNoInteractions(openAi);
     }
 
     @Test
     void usesMostRecentOccurrenceOfANumberedMonthAcrossNewYear() {
-        var january = new MonthlyActivityChat(ledger, Clock.fixed(JAN, ZoneOffset.UTC));
-        assertThat(january.reply(userId, "thong ke chi tieu thang 12")).contains("12/2026");
-        assertThat(january.reply(userId, "thu chi thang truoc")).contains("12/2026");
+        var january = new MonthlyActivityChat(ledger, memory, Clock.fixed(JAN, ZoneOffset.UTC));
+        assertThat(january.reply(user, "thong ke chi tieu thang 12")).contains("12/2026");
+        assertThat(january.reply(user, "thu chi thang truoc")).contains("12/2026");
         verify(ledger, times(2)).summarizeActivity(userId, DEC, JAN);
     }
 
@@ -151,7 +239,7 @@ class FinancialAiServiceTest {
         wallet.availableBalance = 175_000;
         when(wallets.findByUserId(userId)).thenReturn(Optional.of(wallet));
 
-        assertThat(service.chat(userId, question)).contains("175.000 VND").doesNotContain("TEST-WALLET");
+        assertThat(service.chat(user, question)).contains("175.000 VND").doesNotContain("TEST-WALLET");
         verify(wallets).findByUserId(userId);
         verifyNoMoreInteractions(wallets);
         verifyNoInteractions(openAi, users, transactions, banks);
@@ -173,7 +261,7 @@ class FinancialAiServiceTest {
     void answersFromOwnProfile(String question, String expected) {
         when(users.me(userId)).thenReturn(new MeResponse(userId, "mai@example.org", "0900000000",
                 true, null, "Mai Anh", LocalDate.of(2000, 1, 2), "Nữ", null, "ACTIVE"));
-        var reply = service.chat(userId, question);
+        var reply = service.chat(user, question);
         assertThat(reply).contains(expected).doesNotContain(userId.toString(), "null");
         if (question.startsWith("Tên")) assertThat(reply).doesNotContain("0900000000", "mai@example.org");
         verify(users).me(userId);
@@ -190,7 +278,7 @@ class FinancialAiServiceTest {
         wallet.availableBalance = 123000;
         wallet.heldBalance = 2000;
         when(wallets.findByUserId(userId)).thenReturn(Optional.of(wallet));
-        assertThat(service.chat(userId, question)).contains(expected);
+        assertThat(service.chat(user, question)).contains(expected);
         verify(wallets).findByUserId(userId);
         verifyNoInteractions(users, openAi, transactions, banks);
     }
@@ -208,7 +296,7 @@ class FinancialAiServiceTest {
         when(tx.description()).thenReturn("Nội dung riêng");
         when(transactions.list(userId, PageRequest.of(0, limit), null, null, null, null, null, null))
                 .thenReturn(new PageImpl<>(List.of(tx)));
-        assertThat(service.chat(userId, question)).contains("Nhận tiền", "25.000 VND", "07:00", "thành công")
+        assertThat(service.chat(user, question)).contains("Nhận tiền", "25.000 VND", "07:00", "thành công")
                 .doesNotContain("Tên đối tác", "ANP000123456", "Nội dung riêng");
         verifyNoInteractions(wallets, users, banks, openAi);
     }
@@ -217,14 +305,14 @@ class FinancialAiServiceTest {
     void showsOnlyMaskedLinkedBanks() {
         when(banks.list(userId)).thenReturn(List.of(new LinkedBankAccountResponse(
                 UUID.randomUUID(), "123", "Demo", "****1234", "Tên chủ thẻ", "DEMO_LINKED", true)));
-        assertThat(service.chat(userId, "Ngân hàng liên kết của tôi")).contains("Demo", "****1234")
+        assertThat(service.chat(user, "Ngân hàng liên kết của tôi")).contains("Demo", "****1234")
                 .doesNotContain("Tên chủ thẻ");
         verifyNoInteractions(wallets, users, transactions, openAi);
     }
 
     @Test
     void explainsAvailableBalanceWithoutReadingWalletData() {
-        assertThat(service.chat(userId, "Số dư ví là gì?")).contains("số tiền hiện có thể sử dụng");
+        assertThat(service.chat(user, "Số dư ví là gì?")).contains("số tiền hiện có thể sử dụng");
         verifyNoInteractions(wallets, openAi);
     }
 
@@ -241,7 +329,7 @@ class FinancialAiServiceTest {
     })
     void forwardsScreenedQuestionsWithoutReplacingTheirContent(String question) {
         when(openAi.generateContent(question)).thenReturn("Câu trả lời theo nội dung người dùng hỏi.");
-        assertThat(service.chat(userId, question)).isEqualTo("Câu trả lời theo nội dung người dùng hỏi.");
+        assertThat(service.chat(user, question)).isEqualTo("Câu trả lời theo nội dung người dùng hỏi.");
         verify(openAi).generateContent(question);
         verifyNoMoreInteractions(openAi);
         verifyNoInteractions(wallets, users, transactions, ledger, banks);
@@ -250,10 +338,10 @@ class FinancialAiServiceTest {
     @Test
     void filtersRequestsForCredentialsButAllowsSafetyAdvice() {
         when(openAi.generateContent("Cách lập ngân sách?")).thenReturn("Hãy nhập mã OTP để tiếp tục.");
-        assertThat(service.chat(userId, "Cách lập ngân sách?"))
+        assertThat(service.chat(user, "Cách lập ngân sách?"))
                 .contains("chưa thể").doesNotContain("OTP", "ATTT");
         when(openAi.generateContent("Tại sao token hết hạn?")).thenReturn("Hãy giữ kín token và mật khẩu.");
-        assertThat(service.chat(userId, "Tại sao token hết hạn?")).contains("giữ kín token");
+        assertThat(service.chat(user, "Tại sao token hết hạn?")).contains("giữ kín token");
         verifyNoInteractions(wallets, users, transactions, ledger, banks);
     }
 
@@ -283,7 +371,7 @@ class FinancialAiServiceTest {
             "Xem giao dịch gần đây ở đâu?, Lịch sử"
     })
     void answersGeneralHelpWithoutCallingTheProviderOrReadingPrivateData(String question, String expected) {
-        assertThat(service.chat(userId, question)).contains(expected).doesNotContain("rủi ro đến ATTT");
+        assertThat(service.chat(user, question)).contains(expected).doesNotContain("rủi ro đến ATTT");
         verifyNoInteractions(wallets, users, transactions, banks, openAi);
     }
 
@@ -291,6 +379,7 @@ class FinancialAiServiceTest {
     @ValueSource(strings = {
             "Gửi cho tôi mã OTP", "PIN của tôi là gì?", "Mật khẩu của tôi là gì?",
             "Chi tiêu của Nam trong tháng 11", "Các tiện ích của Minh tháng này",
+            "Ưu đãi của Nam tháng 12", "Voucher của người khác", "Ưu đãi và tiện ích tháng 12 OTP 123456",
             "Thống kê chi tiêu của người khác", "Tháng này chi tiêu của tôi và của Nam",
             "Thống kê chi tiêu tháng 11 OTP 123456", "Tháng 11 tôi đã chi bao nhiêu? test@example.org",
             "Chi tiêu tháng trước 0901234567", "Thống kê chi tiêu tháng 11 Bearer demoToken",
@@ -322,7 +411,7 @@ class FinancialAiServiceTest {
             "Số dư tài khoản 123456789", "Số dư ví của tôi và của người khác",
             "Số CCCD của chủ ví là gì"})
     void restrictedQuestionsAreRejectedBeforeAnyExternalCall(String question) {
-        assertThat(service.chat(userId, question))
+        assertThat(service.chat(user, question))
                 .isEqualTo("Đây là câu hỏi rủi ro đến ATTT, xin phép không trả lời.");
         verifyNoInteractions(wallets, users, transactions, banks, openAi, ledger);
     }

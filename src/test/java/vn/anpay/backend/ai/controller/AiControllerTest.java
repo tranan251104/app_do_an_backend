@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AiControllerTest {
     private final FinancialAiService service = mock(FinancialAiService.class);
-    private final UUID userId = UUID.randomUUID();
+    private final CurrentUser user = new CurrentUser(UUID.randomUUID(), UUID.randomUUID());
     private MockMvc mvc;
 
     @BeforeEach
@@ -32,7 +32,7 @@ class AiControllerTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(new CurrentUser(userId, UUID.randomUUID()), null, List.of()));
+                new UsernamePasswordAuthenticationToken(user, null, List.of()));
     }
 
     @AfterEach
@@ -43,13 +43,13 @@ class AiControllerTest {
     @Test
     void resolvesActualCurrentUserPrincipal() throws Exception {
         String message = "Số dư của tài khoản " + UUID.randomUUID() + "?";
-        when(service.chat(userId, message)).thenReturn("100 VND");
+        when(service.chat(user, message)).thenReturn("100 VND");
         mvc.perform(post("/api/v1/ai/chat").contentType("application/json")
                         .content("{\"message\":\"" + message + "\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.data.reply").value("100 VND"));
-        verify(service).chat(userId, message);
+        verify(service).chat(user, message);
     }
 
     @Test
@@ -82,7 +82,7 @@ class AiControllerTest {
 
     @Test
     void providerFailureUsesErrorEnvelope() throws Exception {
-        when(service.chat(userId, "Hi")).thenThrow(new BusinessException(
+        when(service.chat(user, "Hi")).thenThrow(new BusinessException(
                 "AI_NOT_CONFIGURED", "Chưa cấu hình", HttpStatus.SERVICE_UNAVAILABLE));
         mvc.perform(post("/api/v1/ai/chat").contentType("application/json").content("{\"message\":\"Hi\"}"))
                 .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.success").value(false))
