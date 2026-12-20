@@ -1,5 +1,6 @@
 package vn.anpay.backend.ai.service;
 
+import java.text.Normalizer;
 import java.util.regex.Pattern;
 
 /** Local help and privacy checks. Input is normalized, never used as an account identifier. */
@@ -17,7 +18,7 @@ final class WalletChatPolicy {
 
     private static final Pattern ACCOUNT_DATA = Pattern.compile(
             "\\b(?:tai khoan|stk|vi|so du|giao dich|lich su|thong tin|so dien thoai|sdt"
-            + "|email|cccd|can cuoc|nguoi dung|ho so|ten that)\\b");
+            + "|email|mail|cccd|can cuoc|nguoi dung|ho so|ten|dia chi|ngay sinh|gioi tinh|ngan hang)\\b");
     // Diacritic folding turns the name “Minh” into the same token as the pronoun “mình”.
     private static final Pattern NAMED_OWNER = Pattern.compile(
             "(?U)\\b(?iu:của|cua|tài khoản|tai khoan|ví|vi)\\s+"
@@ -25,13 +26,26 @@ final class WalletChatPolicy {
             + "(?:Minh|\\p{Lu}\\p{Ll}+(?:\\s+\\p{Lu}\\p{Ll}+)+)\\b");
     private static final Pattern OTHER_OWNER = Pattern.compile(
             "\\b(?:nguoi khac|nguoi dung khac|nguoi nhan|nguoi gui|ban toi|ban minh|cua ho"
-            + "|cua (?!toi\\b|minh\\b|em\\b|vi\\b|tai khoan\\b|anpay\\b)\\w+"
-            + "|(?:tai khoan|vi|sdt|so dien thoai|stk) (?:so )?\\d+|chu vi|chu tai khoan"
+            + "|cua (?!(?:chinh )?(?:ca nhan )?(?:toi|minh|em)\\b|vi\\b|tai khoan\\b|anpay\\b)\\w+"
+            + "|(?:tai khoan|vi|sdt|so dien thoai|stk) (?:so )?(?:anp)?\\d+"
+            + "|chu (?:vi|tai khoan)(?! (?:cua )?(?:toi|minh|em)\\b)"
             + "|(?:tai khoan|vi) (?:anh|chi|ong|ba|ban|nguoi|khach hang) \\w+"
             + "|cua em (?:toi|minh|trai|gai))\\b");
     private static final Pattern CREDENTIAL = Pattern.compile(
             "(?<![a-z])(?:(?:smart *|ma *)?o *t *p|(?:ma *)?p *i *n|mat *khau|mat *ma"
-            + "|password|passcode|ma *xac *thuc|ma *xac *nhan)(?![a-z])");
+            + "|password|passcode|mk|ma *xac *thuc|ma *xac *nhan)(?![a-z])");
+    // Keep punctuation for contact details. The intent parser folds '@', '+' and '.' into spaces.
+    private static final Pattern EMAIL = Pattern.compile(
+            "[\\p{L}\\d_+.-]\\s*@\\s*[\\p{L}\\d-]+\\s*\\.\\s*[\\p{L}\\d-]+");
+    private static final String DIGIT = "[\\s().-]*\\d";
+    private static final Pattern PHONE = Pattern.compile(
+            "(?<!\\d)(?:(?:0|(?:00[\\s().-]*)?84)(?:" + DIGIT + "){8,10}"
+            + "|\\+(?:" + DIGIT + "){8,15})(?!\\d)");
+    private static final Pattern SIX_DIGITS = Pattern.compile(
+            "(?<!\\d)(?<!\\d\\.)\\d(?:[ .-]*\\d){5}(?!\\d|[.]\\d|\\s*(?:vnd|đồng|đ|₫))",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final Pattern PASSWORD_TOKEN = Pattern.compile(
+            "(?=\\S*[a-zA-Z])(?=\\S*\\d)(?=\\S*[^\\p{L}\\d])\\S{8,128}");
     private static final Pattern CODE_ONLY = Pattern.compile("(?:\\d *){4,8}");
     private static final Pattern BUDGET_RULE = Pattern.compile("\\s*50\\s*/\\s*30\\s*/\\s*20\\s*\\??\\s*");
 
@@ -62,8 +76,8 @@ final class WalletChatPolicy {
     private WalletChatPolicy() {}
 
     static String localReply(String original, String question) {
+        if (sensitiveInput(original, question)) return REFUSAL;
         if (otherAccount(original, question)) return REFUSAL;
-        if (CODE_ONLY.matcher(question).matches() && !BUDGET_RULE.matcher(original).matches()) return REFUSAL;
         if (CREDENTIAL.matcher(question).find()) {
             var definition = DEFINITION.matcher(question);
             if (definition.matches()) {
@@ -80,6 +94,18 @@ final class WalletChatPolicy {
             return REFUSAL;
         }
         if (SAFETY_TOPIC.matcher(question).find()) return SAFETY;
+        return null;
+    }
+
+    private static boolean sensitiveInput(String original, String question) {
+        String text = Normalizer.normalize(original, Normalizer.Form.NFKC).replaceAll("\\p{Cf}", "").strip();
+        if (BUDGET_RULE.matcher(text).matches()) return false;
+        return EMAIL.matcher(text).find() || PHONE.matcher(text).find()
+                || CODE_ONLY.matcher(question).matches() || SIX_DIGITS.matcher(text).find()
+                || PASSWORD_TOKEN.matcher(text).matches();
+    }
+
+    static String navigationHelp(String question) {
         if (HISTORY.matcher(question).find()) {
             return "Mở mục Lịch sử trong AnPay để xem các giao dịch của bạn. Chọn một giao dịch để xem chi tiết.";
         }
@@ -90,7 +116,7 @@ final class WalletChatPolicy {
     }
 
     static boolean unsafeProviderReply(String original, String answer) {
-        return CREDENTIAL.matcher(answer).find() || CODE_ONLY.matcher(answer).matches()
+        return CREDENTIAL.matcher(answer).find() || sensitiveInput(original, answer)
                 || otherAccount(original, answer);
     }
 
