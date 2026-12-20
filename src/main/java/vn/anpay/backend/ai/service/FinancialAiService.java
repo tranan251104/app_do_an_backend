@@ -12,9 +12,10 @@ import java.util.regex.Pattern;
 public class FinancialAiService {
     private static final Pattern MARKS_AND_FORMATTING = Pattern.compile("[\\p{M}\\p{Cf}]+");
     private static final Pattern WORD_SEPARATOR = Pattern.compile("[^a-z0-9]+");
-    private static final String HELP = "Mình có thể tra số dư, thông tin tài khoản, giao dịch gần đây, "
-            + "hướng dẫn bảo mật ví, lập ngân sách, "
-            + "tiết kiệm và quản lý chi tiêu. Bạn muốn hỏi về mục nào?";
+    private static final Pattern POLITE_START = Pattern.compile(
+            "^(?:(?:ban oi|xin chao|nho ban|ban co the|vui long|lam on|ban hay|ban giup) ){1,3}");
+    private static final Pattern POLITE_END = Pattern.compile(
+            "(?: (?:duoc khong|giup (?:toi|minh|em)|nhe|voi|a|vay|cam on|cam on ban)){1,3}$");
 
     private static final Set<String> WALLET_QUESTIONS = Set.of(
             "vi la gi", "vi anpay la gi", "vi dien tu la gi", "vi dung de lam gi", "vi anpay dung de lam gi",
@@ -30,10 +31,12 @@ public class FinancialAiService {
     );
 
     private final AccountChatService accounts;
+    private final MonthlyActivityChat activity;
     private final OpenAiClient openAi;
 
-    public FinancialAiService(AccountChatService accounts, OpenAiClient openAi) {
+    public FinancialAiService(AccountChatService accounts, MonthlyActivityChat activity, OpenAiClient openAi) {
         this.accounts = accounts;
+        this.activity = activity;
         this.openAi = openAi;
     }
 
@@ -41,8 +44,12 @@ public class FinancialAiService {
         String question = normalize(userMessage);
         String guidance = WalletChatPolicy.localReply(userMessage, question);
         if (guidance != null) return guidance;
-        String personal = accounts.reply(userId, question);
+        // Check the full message for private values before removing conversational phrases.
+        String request = POLITE_END.matcher(POLITE_START.matcher(question).replaceFirst("")).replaceFirst("");
+        String personal = accounts.reply(userId, request);
         if (personal != null) return personal;
+        String report = activity.reply(userId, request);
+        if (report != null) return report;
         String navigation = WalletChatPolicy.navigationHelp(question);
         if (navigation != null) return navigation;
         if (WALLET_QUESTIONS.contains(question)) {
@@ -51,34 +58,10 @@ public class FinancialAiService {
         if (AVAILABLE_BALANCE_QUESTIONS.contains(question)) {
             return "Số dư khả dụng là số tiền hiện có thể sử dụng trong ví.";
         }
-        // The client accepts only a fixed topic, never the message, principal or wallet data.
-        var topic = guidanceTopic(question);
-        if (topic == null) {
-            return HELP;
-        }
-        String answer = openAi.generateContent(topic);
+        // Send only the current screened question, never a principal, query result or chat history.
+        String answer = openAi.generateContent(WalletChatPolicy.providerQuestion(userMessage));
         return WalletChatPolicy.unsafeProviderReply(answer, normalize(answer))
                 ? "Mình chưa thể đưa ra hướng dẫn phù hợp. Bạn thử hỏi theo cách khác nhé." : answer;
-    }
-
-    private static OpenAiClient.Topic guidanceTopic(String question) {
-        String words = " " + question + " ";
-        if (words.contains(" 50 30 20 ")) return OpenAiClient.Topic.BUDGET_RULE;
-        if (words.contains(" quy du phong ") || words.contains(" quy khan cap ")) {
-            return OpenAiClient.Topic.EMERGENCY_FUND;
-        }
-        if (words.contains(" tiet kiem ") || words.contains(" tich luy ") || words.contains(" de danh ")) {
-            return OpenAiClient.Topic.SAVINGS;
-        }
-        if (words.contains(" ngan sach ") || words.contains(" phan bo luong ")
-                || words.contains(" chia luong ") || words.contains(" ke hoach tai chinh ")) {
-            return OpenAiClient.Topic.BUDGET;
-        }
-        if (words.contains(" chi tieu ") || words.contains(" thu chi ") || words.contains(" quan ly tien ")
-                || words.contains(" tai chinh ca nhan ")) {
-            return OpenAiClient.Topic.SPENDING;
-        }
-        return null;
     }
 
     private static String normalize(String message) {
