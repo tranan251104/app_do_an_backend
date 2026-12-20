@@ -74,10 +74,6 @@ class FinancialAiServiceTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void simulateSessionCache() {
-        when(openAi.resume(any(), anyInt(), anyBoolean())).thenAnswer(invocation -> {
-            OpenAiClient.Calls batch = invocation.getArgument(0);
-            return compose(batch.calls().size() == 2 ? "{{R1}}\n{{R2}}" : "{{R1}}");
-        });
         var values = new HashMap<String, String>();
         ValueOperations<String, String> ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
@@ -87,14 +83,10 @@ class FinancialAiServiceTest {
         when(redis.delete(anyString())).thenAnswer(call -> values.remove(call.getArgument(0, String.class)) != null);
     }
 
-    private static ChatDecision compose(String answer) {
-        return new ChatDecision(Intent.COMPOSE, "UNSPECIFIED", View.DEFAULT, answer);
-    }
-
-    private static OpenAiClient.Calls tools(ChatDecision... requests) {
+    private static OpenAiClient.Lookup tools(ChatDecision... requests) {
         var calls = new java.util.ArrayList<WalletTool.Call>();
         for (var request : requests) calls.add(new WalletTool.Call("call_" + calls.size(), request));
-        return new OpenAiClient.Calls(calls, new ObjectMapper().createArrayNode());
+        return new OpenAiClient.Lookup(calls);
     }
 
     private String ask(CurrentUser principal, String question, Intent intent, String period) {
@@ -103,9 +95,9 @@ class FinancialAiServiceTest {
 
     private String ask(CurrentUser principal, String question, Intent intent, String period, View view) {
         String input = question.strip();
-        String answer = intent == Intent.MONTH_ONLY ? "Bạn muốn xem báo cáo nào trong tháng " + period + "/2026?" : "";
+        String answer = intent == Intent.CLARIFY ? "Bạn muốn xem báo cáo nào trong tháng " + period + "/2026?" : "";
         var decision = new ChatDecision(intent, period, view, answer);
-        OpenAiClient.Turn turn = intent == Intent.MONTH_ONLY ? decision : tools(decision);
+        OpenAiClient.Turn turn = intent == Intent.CLARIFY ? decision : tools(decision);
         when(openAi.interpret(eq(input), any(Context.class))).thenReturn(turn);
         String result = service.chat(principal, question);
         verify(openAi, atLeastOnce()).interpret(eq(input), any(Context.class));
@@ -205,18 +197,15 @@ class FinancialAiServiceTest {
 
     @Test
     void monthFirstConversationUsesModelDecisionsAndNeverForwardsThePreviousResult() {
-        var mapper = new ObjectMapper();
-        var client = new OpenAiClient(mapper, "test-only", "gpt-6-luna");
-        var server = MockRestServiceServer.bindTo(
-                (RestTemplate) ReflectionTestUtils.getField(client, "restTemplate")).build();
-        var chat = new FinancialAiService(new AccountChatService(wallets, users, transactions, banks),
-                new MonthlyActivityChat(ledger, memory, clock), client);
+        var provider = new MockProvider();
+        var server = provider.server;
+        var chat = provider.chat;
         var groups = List.of(group("TOP_UP", null, false, 1, 845000),
                 group("EXTERNAL_BANK_TRANSFER", null, true, 1, 19000));
         when(ledger.summarizeActivity(userId, NOV, DEC)).thenReturn(groups);
 
         expectTurn(server, "Tháng 11 ấy", "null",
-                new ChatDecision(Intent.MONTH_ONLY, "11", View.DEFAULT, "Bạn muốn xem gì trong tháng 11?"));
+                new ChatDecision(Intent.CLARIFY, "11", View.DEFAULT, "Bạn muốn xem gì trong tháng 11?"));
         expectTurn(server, "tiền vào và ra", """
                 {"month":"2026-11","topics":[],"view":"DEFAULT"}
                 """, new ChatDecision(Intent.CASH_FLOW, "2026-11", View.DEFAULT, ""));
@@ -239,34 +228,36 @@ class FinancialAiServiceTest {
         verifyNoMoreInteractions(ledger);
     }
 
+    private class MockProvider {
+        private final OpenAiClient client = new OpenAiClient(new ObjectMapper(), "test-only", "gpt-6-luna");
+        private final MockRestServiceServer server = MockRestServiceServer.bindTo(
+                (RestTemplate) ReflectionTestUtils.getField(client, "restTemplate")).build();
+        private final FinancialAiService chat = new FinancialAiService(
+                new AccountChatService(wallets, users, transactions, banks),
+                new MonthlyActivityChat(ledger, memory, clock), client);
+    }
+
     private void expectTurn(MockRestServiceServer server, String message, String report, ChatDecision decision) {
         var mapper = new ObjectMapper();
-        boolean lookup = decision.intent() == Intent.CASH_FLOW;
-        String response = lookup ? function("cash", "getCashFlow", """
-                {"period":"%s","field":"CASH_FLOW","view":"%s"}
-                """.formatted(decision.period(), decision.view())) : messageResponse(decision);
+        String response = switch (decision.intent()) {
+            case FULL_NAME -> function("profile", "getMyProfile", "{\"field\":\"FULL_NAME\"}");
+            case CASH_FLOW, SPENDING -> function("cash", "getCashFlow", """
+                    {"period":"%s","field":"%s","view":"%s"}
+                    """.formatted(decision.period(), decision.intent(), decision.view()));
+            default -> messageResponse(decision);
+        };
         server.expect(requestTo("https://api.openai.com/v1/responses")).andExpect(request -> {
             var body = mapper.readTree(((MockClientHttpRequest) request).getBodyAsBytes());
+            assertThat(body.path("input").size()).isEqualTo(1);
             var input = mapper.readTree(body.path("input").get(0).path("content").asString());
             assertThat(input.propertyNames()).containsExactlyInAnyOrder("current_message", "current_month", "previous_report");
             assertThat(input.path("current_message").asString()).isEqualTo(message);
             assertThat(input.path("current_month").asString()).isEqualTo("2026-12");
             assertThat(input.path("previous_report")).isEqualTo(mapper.readTree(report));
             assertThat(body.toString()).doesNotContain(userId.toString(), user.sessionId().toString(),
-                    "845000", "845.000", "826.000", "Chuyển tiền ngân hàng", "123456");
+                    "845000", "845.000", "826.000", "Chuyển tiền ngân hàng", "123456",
+                    "Mai Anh", "mai@example.org", "0900000000", "20.000 VND", "80.000 VND");
         }).andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
-        if (lookup) {
-            server.expect(requestTo("https://api.openai.com/v1/responses")).andExpect(request -> {
-                var body = mapper.readTree(((MockClientHttpRequest) request).getBodyAsBytes());
-                var transcript = body.path("input");
-                assertThat(transcript.size()).isEqualTo(3);
-                assertThat(transcript.get(2)).isEqualTo(mapper.readTree("""
-                        {"type":"function_call_output","call_id":"cash","output":"{{R1}}"}
-                        """));
-                assertThat(body.toString()).doesNotContain(userId.toString(), user.sessionId().toString(),
-                        "845000", "845.000", "826.000", "Chuyển tiền ngân hàng", "123456");
-            }).andRespond(withSuccess(messageResponse(compose("{{R1}}")), MediaType.APPLICATION_JSON));
-        }
     }
 
     private static String messageResponse(ChatDecision decision) {
@@ -285,11 +276,9 @@ class FinancialAiServiceTest {
     @Test
     void comparesSpendingThenIncomeAcrossTheSameTwoMonthsWithPrivateToolOutputs() {
         var mapper = new ObjectMapper();
-        var client = new OpenAiClient(mapper, "test-only", "gpt-6-luna");
-        var server = MockRestServiceServer.bindTo(
-                (RestTemplate) ReflectionTestUtils.getField(client, "restTemplate")).build();
-        var chat = new FinancialAiService(new AccountChatService(wallets, users, transactions, banks),
-                new MonthlyActivityChat(ledger, memory, clock), client);
+        var provider = new MockProvider();
+        var server = provider.server;
+        var chat = provider.chat;
         var november = List.of(group("EXTERNAL_BANK_TRANSFER", null, true, 1, 350000),
                 group("TOP_UP", null, false, 1, 800000));
         var december = List.of(group("UTILITY_DEMO", "Tiền điện", true, 1, 150000),
@@ -314,23 +303,9 @@ class FinancialAiServiceTest {
                         {"month":"2026-12","comparison_month":"2026-11","topics":["SPENDING"],"view":"DETAILS"}
                         """));
             }).andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
-            server.expect(requestTo("https://api.openai.com/v1/responses")).andExpect(request -> {
-                var body = mapper.readTree(((MockClientHttpRequest) request).getBodyAsBytes());
-                var input = body.path("input");
-                assertThat(input.size()).isEqualTo(5);
-                assertThat(input.get(3)).isEqualTo(mapper.readTree("""
-                        {"type":"function_call_output","call_id":"new","output":"{{R1}}"}
-                        """));
-                assertThat(input.get(4)).isEqualTo(mapper.readTree("""
-                        {"type":"function_call_output","call_id":"old","output":"{{R2}}"}
-                        """));
-                assertThat(body.toString()).doesNotContain("300000", "350.000", "600.000", "800.000",
-                        "Tiền điện", "Tiền nước", "42,9", userId.toString(), user.sessionId().toString());
-            }).andRespond(withSuccess(messageResponse(compose("Mình đã tổng hợp cả hai tháng.\n{{R2}}\n{{R1}}")),
-                    MediaType.APPLICATION_JSON));
         }
         var spending = chat.chat(user, "Tháng này tôi tiêu nhiều hơn tháng trước không? Chủ yếu tiêu vào đâu?");
-        assertThat(spending).startsWith("Mình đã tổng hợp cả hai tháng.\nTháng 11/2026")
+        assertThat(spending).startsWith("Tháng 12/2026").contains("Tháng 11/2026")
                 .contains("Tiền ra tăng 150.000 VND (42,9%)", "300.000 VND (60%)", "150.000 VND (30%)")
                 .contains("Tháng này mới tính đến hôm nay")
                 .doesNotContain("800.000", "600.000", "{{");
@@ -344,38 +319,31 @@ class FinancialAiServiceTest {
     }
 
     @Test
-    void canRequestDifferentToolsInSuccessiveRoundsWithoutReturningPrivateFieldsToAi() {
+    void requestsBalanceAndLinkedBanksInOneTurnWithoutReturningPrivateFieldsToAi() {
         var mapper = new ObjectMapper();
-        var client = new OpenAiClient(mapper, "test-only", "gpt-6-luna");
-        var server = MockRestServiceServer.bindTo(
-                (RestTemplate) ReflectionTestUtils.getField(client, "restTemplate")).build();
-        var chat = new FinancialAiService(new AccountChatService(wallets, users, transactions, banks),
-                new MonthlyActivityChat(ledger, memory, clock), client);
+        var provider = new MockProvider();
+        var server = provider.server;
+        var chat = provider.chat;
         var wallet = new Wallet(userId, "ANP000123456");
         wallet.availableBalance = 782500;
         when(wallets.findByUserId(userId)).thenReturn(Optional.of(wallet));
         when(banks.list(userId)).thenReturn(List.of(new LinkedBankAccountResponse(
                 UUID.randomUUID(), "123", "Demo Bank", "****6677", "Tên chủ thẻ", "DEMO_LINKED", true)));
         String url = "https://api.openai.com/v1/responses";
-        server.expect(requestTo(url)).andRespond(withSuccess(
-                function("balance", "getWalletBalance", "{\"field\":\"BALANCE\"}"), MediaType.APPLICATION_JSON));
         server.expect(requestTo(url)).andExpect(request -> {
             var body = mapper.readTree(((MockClientHttpRequest) request).getBodyAsBytes());
-            assertThat(body.path("input").get(2).path("output").asString()).isEqualTo("{{R1}}");
-            assertThat(body.toString()).doesNotContain("782500", "782.500", "ANP000123456");
-        }).andRespond(withSuccess(function("banks", "getLinkedBanks", "{}"), MediaType.APPLICATION_JSON));
-        server.expect(requestTo(url)).andExpect(request -> {
-            var body = mapper.readTree(((MockClientHttpRequest) request).getBodyAsBytes());
-            var input = body.path("input");
-            assertThat(input.size()).isEqualTo(5);
-            assertThat(input.get(4).path("call_id").asString()).isEqualTo("banks");
-            assertThat(input.get(4).path("output").asString()).isEqualTo("{{R2}}");
+            assertThat(body.path("input").size()).isEqualTo(1);
+            assertThat(body.path("parallel_tool_calls").asBoolean()).isTrue();
             assertThat(body.toString()).doesNotContain("782500", "782.500", "ANP000123456", "6677",
                     "Demo Bank", "Tên chủ thẻ", userId.toString(), user.sessionId().toString());
-        }).andRespond(withSuccess(messageResponse(compose("Thông tin ví của bạn\n{{R1}}\n{{R2}}")),
-                MediaType.APPLICATION_JSON));
+        }).andRespond(withSuccess("""
+                {"status":"completed","output":[
+                    {"type":"function_call","call_id":"balance","name":"getWalletBalance",
+                     "arguments":"{\\"field\\":\\"BALANCE\\"}"},
+                    {"type":"function_call","call_id":"banks","name":"getLinkedBanks","arguments":"{}"}]}
+                """, MediaType.APPLICATION_JSON));
         assertThat(chat.chat(user, "Ví còn nhiêu và đã liên kết ngân hàng nào?"))
-                .contains("Thông tin ví của bạn", "782.500 VND", "Demo Bank ****6677")
+                .contains("782.500 VND", "Demo Bank ****6677")
                 .doesNotContain("Tên chủ thẻ", "ANP000123456", "{{R");
         verify(wallets).findByUserId(userId);
         verify(banks).list(userId);
@@ -406,20 +374,61 @@ class FinancialAiServiceTest {
             assertThatThrownBy(() -> service.chat(user, "Xem thu chi")).isInstanceOf(BusinessException.class);
         }
         verifyNoInteractions(ledger, users, transactions, wallets, banks);
-        verify(openAi, never()).resume(any(), anyInt(), anyBoolean());
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"{{R2}}", "{{R1}} {{R1}}", "Không có kết quả", "Số dư 999 VND {{R1}}",
-            "Nhập OTP {{R1}}", "https://example.org/{{R1}}", "{{R1}} {{R0}}",
-            "Số dư của bạn Nam {{R1}}", "Thông tin tài khoản của người khác {{R1}}"})
-    void rejectsInventedValuesAndInvalidTemplatesWithoutSavingReportState(String template) {
-        when(openAi.interpret(anyString(), any())).thenReturn(tools(
-                new ChatDecision(Intent.INCOME, "CURRENT", View.DEFAULT, "")));
-        doReturn(compose(template)).when(openAi).resume(any(), anyInt(), anyBoolean());
-        assertThatThrownBy(() -> service.chat(user, "Tiền vào tháng này")).isInstanceOfSatisfying(
+    @Test
+    void rejectsMixedToolAndTextBeforeAnyReadOrMemoryUpdate() {
+        var provider = new MockProvider();
+        var server = provider.server;
+        var chat = provider.chat;
+        var previous = new Selection(THIS_MONTH.minusMonths(1), Set.of(Topic.SPENDING), View.TOTALS);
+        memory.remember(user, previous);
+        server.expect(requestTo("https://api.openai.com/v1/responses")).andRespond(withSuccess("""
+                {"status":"completed","output":[
+                  {"type":"function_call","name":"getLinkedBanks","call_id":"bk","arguments":"{}"},
+                  {"type":"message","content":[{"type":"output_text","text":"Số dư 999 VND"}]}]}
+                """, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> chat.chat(user, "Ngân hàng liên kết")).isInstanceOfSatisfying(
                 BusinessException.class, ex -> assertThat(ex.code()).isEqualTo("AI_INVALID_RESPONSE"));
-        assertThat(memory.recall(user)).isNull();
+        assertThat(memory.recall(user)).isEqualTo(previous);
+        verifyNoInteractions(ledger, wallets, banks, transactions, users);
+        server.verify();
+    }
+
+    @Test
+    void nameLookupReturnsOnlyTheLocalNameInOneRequest() {
+        var provider = new MockProvider();
+        var server = provider.server;
+        var chat = provider.chat;
+        when(users.me(userId)).thenReturn(new MeResponse(userId, "mai@example.org", "0900000000",
+                true, null, "Mai Anh", null, null, null, "ACTIVE"));
+        expectTurn(server, "tôi tên là gì", "null",
+                new ChatDecision(Intent.FULL_NAME, "UNSPECIFIED", View.DEFAULT, ""));
+        assertThat(chat.chat(user, "tôi tên là gì")).isEqualTo("Họ tên của bạn là Mai Anh.");
+        server.verify();
+        verify(users).me(userId);
+        verifyNoInteractions(ledger, wallets, transactions, banks);
+    }
+
+    @Test
+    void monthFollowUpUsesTheVerifiedReportInOneRequest() {
+        var provider = new MockProvider();
+        var server = provider.server;
+        var chat = provider.chat;
+        var november = List.of(group("EXTERNAL_BANK_TRANSFER", null, true, 2, 20000));
+        var december = List.of(group("UTILITY_DEMO", "Tiền điện", true, 1, 80000));
+        when(ledger.summarizeActivity(userId, NOV, DEC)).thenReturn(november);
+        when(ledger.summarizeActivity(userId, DEC, JAN)).thenReturn(december);
+        String first = "tháng vừa rồi trong ví tôi đã tiêu bao nhiêu tiền";
+        expectTurn(server, first, "null", new ChatDecision(Intent.SPENDING, "PREVIOUS", View.TOTALS, ""));
+        expectTurn(server, "tháng 12 thì sao", """
+                {"month":"2026-11","topics":["SPENDING"],"view":"TOTALS"}
+                """, new ChatDecision(Intent.SPENDING, "12", View.TOTALS, ""));
+        assertThat(chat.chat(user, first)).contains("11/2026", "20.000 VND");
+        assertThat(chat.chat(user, "tháng 12 thì sao"))
+                .isEqualTo("Tháng 12/2026, bạn có tổng chi 80.000 VND.");
+        server.verify();
+        assertThat(memory.recall(user)).isEqualTo(new Selection(THIS_MONTH, Set.of(Topic.SPENDING), View.TOTALS));
     }
 
     @Test
@@ -457,7 +466,6 @@ class FinancialAiServiceTest {
         assertThat(ask(user, question, Intent.CASH_FLOW, "CURRENT")).contains("12/2026", "tổng thu 0 VND", "tổng chi 0 VND",
                 "Chênh lệch 0 VND", "Chưa có giao dịch thành công");
         verify(ledger).summarizeActivity(userId, DEC, JAN);
-        verify(openAi, times(1)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -472,7 +480,6 @@ class FinancialAiServiceTest {
                 .doesNotContain("tổng chi", "Chênh lệch");
         assertThat(ask(user, "còn tiền ra thì sao?", Intent.SPENDING, "2026-12")).contains("12/2026", "tổng chi 0 VND")
                 .doesNotContain("tổng thu", "Chênh lệch");
-        verify(openAi, times(3)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -485,7 +492,6 @@ class FinancialAiServiceTest {
                 .doesNotContain("500.000", "tổng thu", "Chênh lệch");
         assertThat(ask(user, "Chỉ dòng tiền vào", Intent.INCOME, "2026-12")).contains("tổng thu 500.000 VND")
                 .doesNotContain("20.000", "tổng chi", "Chênh lệch");
-        verify(openAi, times(2)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -495,7 +501,6 @@ class FinancialAiServiceTest {
         verifyNoInteractions(ledger);
         assertThat(ask(user, "T12", Intent.CASH_FLOW, "12")).contains("12/2026", "tổng thu", "tổng chi");
         verify(ledger).summarizeActivity(userId, DEC, JAN);
-        verify(openAi, times(2)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -503,10 +508,10 @@ class FinancialAiServiceTest {
     void correctionsWithoutContextUseTheModelsClarification() {
         ask(user, "Thu chi tháng 11", Intent.CASH_FLOW, "11");
         var otherSession = new CurrentUser(userId, UUID.randomUUID());
-        assertThat(ask(otherSession, "của tháng 12 ấy", Intent.MONTH_ONLY, "12")).contains("Bạn muốn xem", "12/2026");
+        assertThat(ask(otherSession, "của tháng 12 ấy", Intent.CLARIFY, "12")).contains("Bạn muốn xem", "12/2026");
         assertThat(ask(otherSession, "Dòng tiền", Intent.CASH_FLOW, "2026-12")).contains("12/2026", "tổng thu", "tổng chi");
         when(redis.opsForValue()).thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("offline"));
-        assertThat(ask(user, "ý mình là tháng 12", Intent.MONTH_ONLY, "12")).contains("Bạn muốn xem", "12/2026");
+        assertThat(ask(user, "ý mình là tháng 12", Intent.CLARIFY, "12")).contains("Bạn muốn xem", "12/2026");
         verify(openAi).interpret("của tháng 12 ấy", EMPTY);
         verify(openAi).interpret("ý mình là tháng 12", EMPTY);
         verify(openAi).interpret("Dòng tiền", new Context(THIS_MONTH,
@@ -514,20 +519,18 @@ class FinancialAiServiceTest {
         verify(ledger).summarizeActivity(userId, NOV, DEC);
         verify(ledger).summarizeActivity(userId, DEC, JAN);
         verifyNoMoreInteractions(ledger);
-        verify(openAi, times(2)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
     @Test
     void monthAndTopicCanArriveInEitherOrderWithoutMixingSessions() {
-        assertThat(ask(user, "Tháng 11", Intent.MONTH_ONLY, "11")).contains("11/2026", "Bạn muốn xem");
+        assertThat(ask(user, "Tháng 11", Intent.CLARIFY, "11")).contains("11/2026", "Bạn muốn xem");
         assertThat(ask(user, "Ưu đãi", Intent.PROMOTIONS, "2026-11")).contains("11/2026", "Chưa ghi nhận ưu đãi");
-        assertThat(ask(new CurrentUser(userId, UUID.randomUUID()), "Tháng 12", Intent.MONTH_ONLY, "12")).contains("Bạn muốn xem");
-        assertThat(ask(new CurrentUser(UUID.randomUUID(), user.sessionId()), "Tháng 12", Intent.MONTH_ONLY, "12")).contains("Bạn muốn xem");
+        assertThat(ask(new CurrentUser(userId, UUID.randomUUID()), "Tháng 12", Intent.CLARIFY, "12")).contains("Bạn muốn xem");
+        assertThat(ask(new CurrentUser(UUID.randomUUID(), user.sessionId()), "Tháng 12", Intent.CLARIFY, "12")).contains("Bạn muốn xem");
         verify(openAi, times(2)).interpret("Tháng 12", EMPTY);
         verify(ledger).summarizePromotions(userId, NOV, DEC);
         verifyNoMoreInteractions(ledger);
-        verify(openAi, times(1)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -536,8 +539,7 @@ class FinancialAiServiceTest {
         when(redis.opsForValue()).thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("offline"));
         assertThat(askServicesAndPromotions("Những tiện ích và ưu đãi tôi đã dùng trong tháng 12 là gì?", "12"))
                 .contains("12/2026", "chưa ghi nhận tiện ích", "Chưa ghi nhận ưu đãi");
-        assertThat(ask(user, "tháng 12", Intent.MONTH_ONLY, "12")).contains("Bạn muốn xem");
-        verify(openAi, times(1)).resume(any(), eq(1), eq(true));
+        assertThat(ask(user, "tháng 12", Intent.CLARIFY, "12")).contains("Bạn muốn xem");
         verifyNoMoreInteractions(openAi);
     }
 
@@ -566,7 +568,6 @@ class FinancialAiServiceTest {
         verify(openAi).interpret(eq(first), any(Context.class));
         verify(openAi).interpret(next, spending);
         verify(openAi).interpret(next, EMPTY);
-        verify(openAi, times(3)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
         verify(ledger).summarizeActivity(userId, NOV, DEC);
         verify(ledger, times(2)).summarizeActivity(userId, DEC, JAN);
@@ -620,7 +621,6 @@ class FinancialAiServiceTest {
         assertThat(service.chat(user, question)).contains("11/2026", "Chênh lệch +420.000", "Tiền điện", "Nạp tiền");
         verify(ledger, times(2)).summarizeActivity(userId, NOV, DEC);
         verify(openAi).interpret(eq(question), any(Context.class));
-        verify(openAi, times(2)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -640,7 +640,7 @@ class FinancialAiServiceTest {
         ask(user, "Thống kê chi tiêu tháng 11", Intent.SPENDING, "11");
         when(openAi.interpret(eq("Chào bạn"), any(Context.class))).thenReturn(general("Chào bạn!"));
         assertThat(service.chat(user, "Chào bạn")).isEqualTo("Chào bạn!");
-        assertThat(ask(user, "tháng 12", Intent.MONTH_ONLY, "12")).contains("Bạn muốn xem");
+        assertThat(ask(user, "tháng 12", Intent.CLARIFY, "12")).contains("Bạn muốn xem");
         verify(openAi).interpret("tháng 12", EMPTY);
         verify(ledger).summarizeActivity(userId, NOV, DEC);
         verifyNoMoreInteractions(ledger);
@@ -650,7 +650,6 @@ class FinancialAiServiceTest {
     void clarificationKeepsRequestedTopics() {
         assertThat(askServicesAndPromotions("Tiện ích và ưu đãi tháng 13", "INVALID")).contains("1 đến 12");
         assertThat(askServicesAndPromotions("Tháng 11", "11")).contains("11/2026", "chưa ghi nhận tiện ích", "Chưa ghi nhận ưu đãi");
-        verify(openAi, times(2)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -661,7 +660,6 @@ class FinancialAiServiceTest {
         when(ledger.summarizeActivity(userId, DEC, JAN)).thenReturn(groups);
         assertThat(ask(user, "Thống kê thu chi tháng này", Intent.CASH_FLOW, "CURRENT"))
                 .contains("tổng thu 500.000 VND", "tổng chi 20.000 VND");
-        verify(openAi, times(1)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -673,7 +671,6 @@ class FinancialAiServiceTest {
         verifyNoInteractions(ledger);
         assertThat(ask(user, "Tháng này tôi đã dùng dịch vụ gì?", Intent.SERVICES, "CURRENT")).contains("chưa ghi nhận");
         assertThat(ask(user, "Chi tiêu tháng 11", Intent.SPENDING, "11")).contains("tổng chi 0 VND");
-        verify(openAi, times(5)).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi);
     }
 
@@ -827,7 +824,6 @@ class FinancialAiServiceTest {
         order.verify(redis).opsForValue();
         order.verify(openAi).interpret(eq(input), any(Context.class));
         order.verify(wallets).findByUserId(userId);
-        order.verify(openAi).resume(any(), eq(1), eq(true));
         verifyNoMoreInteractions(openAi, wallets);
     }
 
