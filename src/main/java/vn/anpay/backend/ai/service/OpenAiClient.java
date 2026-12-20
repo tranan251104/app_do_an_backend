@@ -14,10 +14,11 @@ import vn.anpay.backend.common.exception.BusinessException;
 public class OpenAiClient {
     private static final Logger log = LoggerFactory.getLogger(OpenAiClient.class);
     private static final String URL = "https://api.openai.com/v1/responses";
-    private static final String INSTRUCTIONS = "Bạn là trợ lý AnPay. Trả lời ngắn gọn bằng tiếng Việt, "
-            + "chỉ hướng dẫn tài chính cá nhân theo chủ đề được cung cấp. "
-            + "Không bàn về bảo mật hay an toàn thông tin. Không yêu cầu dữ liệu cá nhân, "
-            + "không suy đoán số dư hoặc giao dịch và không thực hiện thao tác trên ví.";
+    private static final String INSTRUCTIONS = "Bạn là trợ lý AnPay. Trả lời trực tiếp câu hỏi bằng tiếng Việt, "
+            + "ngắn gọn, dùng văn bản thuần. Bạn không có quyền truy cập dữ liệu AnPay hay thực hiện giao dịch. "
+            + "Không bịa thông tin tài khoản, số dư, giao dịch hoặc kết quả thao tác. "
+            + "Không yêu cầu hay tiết lộ email, số điện thoại, mật khẩu, mã xác thực, token "
+            + "hoặc thông tin tài khoản người khác.";
     private final RestTemplate restTemplate;
     private final ObjectMapper mapper;
     private final String apiKey;
@@ -35,21 +36,7 @@ public class OpenAiClient {
         this.model = model;
     }
 
-    enum Topic {
-        BUDGET("Hướng dẫn lập ngân sách cá nhân."),
-        SAVINGS("Hướng dẫn lập kế hoạch tiết kiệm cá nhân."),
-        SPENDING("Hướng dẫn theo dõi và quản lý chi tiêu cá nhân."),
-        BUDGET_RULE("Giải thích quy tắc lập ngân sách 50/30/20 và minh họa bằng một ví dụ giả định."),
-        EMERGENCY_FUND("Hướng dẫn xác định mục tiêu và từng bước xây dựng quỹ dự phòng cá nhân.");
-
-        private final String question;
-
-        Topic(String question) {
-            this.question = question;
-        }
-    }
-
-    String generateContent(Topic topic) {
+    String generateContent(String question) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new BusinessException("AI_NOT_CONFIGURED", "Tính năng AI chưa được cấu hình.", HttpStatus.SERVICE_UNAVAILABLE);
         }
@@ -60,7 +47,7 @@ public class OpenAiClient {
                 body.putObject("reasoning").put("effort", "none");
             }
             body.put("instructions", INSTRUCTIONS);
-            body.put("input", topic.question);
+            body.put("input", question);
             body.put("store", false);
             body.put("max_output_tokens", 1024);
             var headers = new HttpHeaders();

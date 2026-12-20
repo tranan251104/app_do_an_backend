@@ -33,6 +33,37 @@ public interface LedgerTransactionRepository extends JpaRepository<LedgerTransac
 
     Page<LedgerTransaction> findBySenderWalletIdOrReceiverWalletId(UUID sender, UUID receiver, Pageable p);
 
+    interface ActivityGroup {
+        String getKind();
+        String getService();
+        boolean getOutgoing();
+        long getUses();
+        java.math.BigDecimal getTotal();
+    }
+
+    // Same date and amount basis as Flutter's TransactionSummary. A top-up can have
+    // no receiver_wallet_id, in which case its payment intent identifies the owner.
+    @Query(value = """
+        SELECT tx.type AS kind,
+               CASE WHEN tx.type = 'UTILITY_DEMO' THEN tx.metadata -> 'order' ->> 'service' END AS service,
+               COALESCE(tx.sender_wallet_id = w.id, false) AS outgoing,
+               COUNT(*) AS uses, SUM(tx.amount) AS total
+        FROM wallets w
+        JOIN ledger_transactions tx ON (
+            tx.sender_wallet_id = w.id OR tx.receiver_wallet_id = w.id
+            OR (tx.type = 'TOP_UP' AND tx.id IN (
+                SELECT pi.transaction_id FROM payment_intents pi WHERE pi.user_id = :userId
+            ))
+        )
+        WHERE w.user_id = :userId AND tx.status = 'COMPLETED'
+          AND tx.created_at >= :startAt AND tx.created_at < :endAt
+        GROUP BY 1, 2, 3
+        ORDER BY total DESC, kind, service
+        """, nativeQuery = true)
+    List<ActivityGroup> summarizeActivity(@Param("userId") UUID userId,
+                                          @Param("startAt") Instant startAt,
+                                          @Param("endAt") Instant endAt);
+
     @Query(value = """
         SELECT lt.*
         FROM ledger_transactions lt

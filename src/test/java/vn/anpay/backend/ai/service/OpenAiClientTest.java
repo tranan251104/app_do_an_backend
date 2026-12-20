@@ -32,14 +32,14 @@ class OpenAiClientTest {
     }
 
     @Test
-    void sendsOnlyTheFixedTopicAndReadsAllTextParts() {
+    void sendsOnlyScreenedQuestionWithoutIdentityAndReadsAllTextParts() {
         server.expect(requestTo("https://api.openai.com/v1/responses"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer test-key"))
                 .andExpect(content().json("""
                         {"model":"gpt-6-luna","reasoning":{"effort":"none"},
-                         "instructions":"Bạn là trợ lý AnPay. Trả lời ngắn gọn bằng tiếng Việt, chỉ hướng dẫn tài chính cá nhân theo chủ đề được cung cấp. Không bàn về bảo mật hay an toàn thông tin. Không yêu cầu dữ liệu cá nhân, không suy đoán số dư hoặc giao dịch và không thực hiện thao tác trên ví.",
-                         "input":"Hướng dẫn lập ngân sách cá nhân.",
+                         "instructions":"Bạn là trợ lý AnPay. Trả lời trực tiếp câu hỏi bằng tiếng Việt, ngắn gọn, dùng văn bản thuần. Bạn không có quyền truy cập dữ liệu AnPay hay thực hiện giao dịch. Không bịa thông tin tài khoản, số dư, giao dịch hoặc kết quả thao tác. Không yêu cầu hay tiết lộ email, số điện thoại, mật khẩu, mã xác thực, token hoặc thông tin tài khoản người khác.",
+                         "input":"thu nhập 12 triệu thì lập ngân sách ra sao?",
                          "store":false,"max_output_tokens":1024}
                         """, JsonCompareMode.STRICT))
                 .andRespond(withSuccess("""
@@ -49,7 +49,7 @@ class OpenAiClientTest {
                             {"type":"output_text","text":"Chia ngân sách theo mục."},
                             {"type":"output_text","text":"Theo dõi đều đặn."}]}]}
                         """, MediaType.APPLICATION_JSON));
-        var service = new FinancialAiService(mock(AccountChatService.class), client);
+        var service = new FinancialAiService(mock(AccountChatService.class), mock(MonthlyActivityChat.class), client);
         assertThat(service.chat(UUID.randomUUID(), "Mình tên An, thu nhập 12 triệu thì lập ngân sách ra sao?"))
                 .isEqualTo("Chia ngân sách theo mục.\nTheo dõi đều đặn.");
         server.verify();
@@ -58,7 +58,7 @@ class OpenAiClientTest {
     @Test
     void missingKeyDoesNotMakeHttpRequest() {
         var unconfigured = new OpenAiClient(new ObjectMapper(), " ", "gpt-6-luna");
-        assertThatThrownBy(() -> unconfigured.generateContent(OpenAiClient.Topic.BUDGET))
+        assertThatThrownBy(() -> unconfigured.generateContent("Lập ngân sách?"))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.code()).isEqualTo("AI_NOT_CONFIGURED");
                     assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
@@ -70,7 +70,7 @@ class OpenAiClientTest {
     void upstreamErrorsAreNotSuccessfulReplies(int status) {
         server.expect(anything()).andRespond(withStatus(HttpStatus.valueOf(status))
                 .body("sensitive upstream error"));
-        assertThatThrownBy(() -> client.generateContent(OpenAiClient.Topic.BUDGET))
+        assertThatThrownBy(() -> client.generateContent("Lập ngân sách?"))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.code()).isEqualTo(status == 429 ? "AI_RATE_LIMITED" : "AI_UPSTREAM_ERROR");
                     assertThat(e.getMessage()).doesNotContain("sensitive");
@@ -84,7 +84,7 @@ class OpenAiClientTest {
             "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"No\"}]}]}"})
     void invalidIncompleteOrRefusedResponseIsAnError(String response) {
         server.expect(anything()).andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> client.generateContent(OpenAiClient.Topic.BUDGET))
+        assertThatThrownBy(() -> client.generateContent("Lập ngân sách?"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.code()).isEqualTo("AI_INVALID_RESPONSE"));
         server.verify();
@@ -93,7 +93,7 @@ class OpenAiClientTest {
     @Test
     void connectionFailureIsAnError() {
         server.expect(anything()).andRespond(withException(new IOException("connection timed out")));
-        assertThatThrownBy(() -> client.generateContent(OpenAiClient.Topic.BUDGET))
+        assertThatThrownBy(() -> client.generateContent("Lập ngân sách?"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.code()).isEqualTo("AI_CONNECTION_ERROR"));
         server.verify();
