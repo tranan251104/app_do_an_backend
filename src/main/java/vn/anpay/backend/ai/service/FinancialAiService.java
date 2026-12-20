@@ -1,10 +1,8 @@
 package vn.anpay.backend.ai.service;
 
 import org.springframework.stereotype.Service;
-import vn.anpay.backend.wallet.repository.WalletRepository;
 
 import java.text.Normalizer;
-import java.text.NumberFormat;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -12,26 +10,11 @@ import java.util.regex.Pattern;
 
 @Service
 public class FinancialAiService {
-    private static final Locale VIETNAMESE = Locale.forLanguageTag("vi-VN");
     private static final Pattern MARKS_AND_FORMATTING = Pattern.compile("[\\p{M}\\p{Cf}]+");
     private static final Pattern WORD_SEPARATOR = Pattern.compile("[^a-z0-9]+");
-    private static final String HELP = "Mình có thể tra số dư, hướng dẫn bảo mật ví, lập ngân sách, "
+    private static final String HELP = "Mình có thể tra số dư, thông tin tài khoản, giao dịch gần đây, "
+            + "hướng dẫn bảo mật ví, lập ngân sách, "
             + "tiết kiệm và quản lý chi tiêu. Bạn muốn hỏi về mục nào?";
-
-    // Match the entire normalized request. Never infer a wallet ID from chat text.
-    private static final String SELF = "(?:toi|minh|em)";
-    private static final String OWNER = "(?:cua )?" + SELF;
-    private static final String WALLET = "(?:vi|tai khoan)(?: anpay)?(?: " + OWNER + ")?";
-    private static final String BALANCE_SUBJECT = "(?:(?:cua |trong )?" + WALLET + "|" + OWNER + ")";
-    private static final String REQUEST = "(?:(?:xem|kiem tra|tra cuu|cho " + SELF + " (?:xem|biet)) )?";
-    private static final String HOW_MUCH = "(?:hien (?:tai )?)?(?:co|con) bao nhieu(?: tien)?";
-    private static final Pattern BALANCE_QUESTION = Pattern.compile(REQUEST
-            + "so du(?: kha dung)?(?:(?: hien tai)? " + BALANCE_SUBJECT + ")?"
-            + "(?: hien tai)?(?: (?:la )?bao nhieu(?: tien)?)?");
-    private static final Pattern WALLET_AMOUNT_QUESTION = Pattern.compile(REQUEST
-            + "(?:trong )?" + WALLET + " " + HOW_MUCH);
-    private static final Pattern MONEY_IN_WALLET_QUESTION = Pattern.compile(REQUEST
-            + "(?:tien|(?:" + SELF + " )?" + HOW_MUCH + ") trong " + WALLET);
 
     private static final Set<String> WALLET_QUESTIONS = Set.of(
             "vi la gi", "vi anpay la gi", "vi dien tu la gi", "vi dung de lam gi", "vi anpay dung de lam gi",
@@ -46,11 +29,11 @@ public class FinancialAiService {
             "dinh nghia so du kha dung"
     );
 
-    private final WalletRepository wallets;
+    private final AccountChatService accounts;
     private final OpenAiClient openAi;
 
-    public FinancialAiService(WalletRepository wallets, OpenAiClient openAi) {
-        this.wallets = wallets;
+    public FinancialAiService(AccountChatService accounts, OpenAiClient openAi) {
+        this.accounts = accounts;
         this.openAi = openAi;
     }
 
@@ -58,14 +41,10 @@ public class FinancialAiService {
         String question = normalize(userMessage);
         String guidance = WalletChatPolicy.localReply(userMessage, question);
         if (guidance != null) return guidance;
-        if (BALANCE_QUESTION.matcher(question).matches()
-                || WALLET_AMOUNT_QUESTION.matcher(question).matches()
-                || MONEY_IN_WALLET_QUESTION.matcher(question).matches()) {
-            return wallets.findByUserId(userId)
-                    .map(wallet -> "Số dư khả dụng của ví đang đăng nhập là "
-                            + NumberFormat.getIntegerInstance(VIETNAMESE).format(wallet.availableBalance) + " VND.")
-                    .orElse("Ví của tài khoản đang đăng nhập chưa được thiết lập.");
-        }
+        String personal = accounts.reply(userId, question);
+        if (personal != null) return personal;
+        String navigation = WalletChatPolicy.navigationHelp(question);
+        if (navigation != null) return navigation;
         if (WALLET_QUESTIONS.contains(question)) {
             return "Ví AnPay giúp bạn quản lý số tiền trong ví và xem số dư khả dụng.";
         }

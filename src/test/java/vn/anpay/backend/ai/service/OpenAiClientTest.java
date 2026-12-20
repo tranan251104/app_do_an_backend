@@ -11,14 +11,12 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.ObjectMapper;
 import vn.anpay.backend.common.exception.BusinessException;
-import vn.anpay.backend.wallet.repository.WalletRepository;
 
 import java.io.IOException;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -51,11 +49,9 @@ class OpenAiClientTest {
                             {"type":"output_text","text":"Chia ngân sách theo mục."},
                             {"type":"output_text","text":"Theo dõi đều đặn."}]}]}
                         """, MediaType.APPLICATION_JSON));
-        var wallets = mock(WalletRepository.class);
-        var service = new FinancialAiService(wallets, client);
+        var service = new FinancialAiService(mock(AccountChatService.class), client);
         assertThat(service.chat(UUID.randomUUID(), "Mình tên An, thu nhập 12 triệu thì lập ngân sách ra sao?"))
                 .isEqualTo("Chia ngân sách theo mục.\nTheo dõi đều đặn.");
-        verifyNoInteractions(wallets);
         server.verify();
     }
 
