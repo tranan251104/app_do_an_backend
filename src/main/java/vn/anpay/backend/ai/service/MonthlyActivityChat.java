@@ -133,7 +133,7 @@ class MonthlyActivityChat {
             case CASH_FLOW -> EnumSet.of(Topic.INCOME, Topic.SPENDING);
             case SERVICES -> EnumSet.of(Topic.SERVICES);
             case PROMOTIONS -> EnumSet.of(Topic.PROMOTIONS);
-            case MONTH_ONLY -> EnumSet.noneOf(Topic.class);
+            case CLARIFY -> EnumSet.noneOf(Topic.class);
             default -> throw new IllegalArgumentException("Expected report intent");
         };
     }

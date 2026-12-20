@@ -44,7 +44,8 @@ class OpenAiClientTest {
                     var body = new ObjectMapper().readTree(
                             ((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsBytes());
                     assertThat(body.propertyNames()).containsExactlyInAnyOrder("model", "reasoning", "instructions",
-                            "input", "store", "max_output_tokens", "text", "tools", "tool_choice", "include");
+                            "input", "store", "max_output_tokens", "text", "tools", "tool_choice", "parallel_tool_calls");
+                    assertThat(body.path("parallel_tool_calls").asBoolean()).isTrue();
                     assertThat(body.path("tools").size()).isEqualTo(7);
                     for (var tool : body.path("tools")) {
                         assertThat(tool.path("type").asString()).isEqualTo("function");
@@ -64,6 +65,8 @@ class OpenAiClientTest {
                     assertThat(schema.path("additionalProperties").asBoolean()).isFalse();
                     assertThat(schema.path("properties").propertyNames())
                             .containsExactlyInAnyOrder("intent", "period", "view", "answer");
+                    assertThat(schema.path("properties").path("intent").path("enum"))
+                            .isEqualTo(new ObjectMapper().readTree("[\"GENERAL\",\"CLARIFY\",\"REFUSE\"]"));
                 })
                 .andRespond(withSuccess("""
                         {"status":"completed","output":[
@@ -105,7 +108,7 @@ class OpenAiClientTest {
                         {"status":"completed","output":[{"type":"function_call","name":"getCashFlow",
                          "call_id":"cf","arguments":"{\\"field\\":\\"CASH_FLOW\\",\\"period\\":\\"2026-12\\",\\"view\\":\\"TOTALS\\"}"}]}
                         """, MediaType.APPLICATION_JSON));
-        var turn = (OpenAiClient.Calls) client.interpret(question, context);
+        var turn = (OpenAiClient.Lookup) client.interpret(question, context);
         assertThat(turn.calls()).containsExactly(new WalletTool.Call("cf",
                 new ChatDecision(ChatDecision.Intent.CASH_FLOW, "2026-12", ChatDecision.View.TOTALS, "")));
         server.verify();
@@ -127,6 +130,11 @@ class OpenAiClientTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "Tổng thu 3 triệu", "{}",
+            "{\"intent\":\"COMPOSE\",\"period\":\"UNSPECIFIED\",\"view\":\"DEFAULT\",\"answer\":\"{{R1}}\"}",
+            "{\"intent\":\"LOOKUP\",\"period\":\"12\",\"view\":\"DEFAULT\",\"answer\":\"Số dư 999 VND\"}",
+            "{\"intent\":\"CLARIFY\",\"period\":\"13\",\"view\":\"DEFAULT\",\"answer\":\"Xem gì?\"}",
+            "{\"intent\":\"CLARIFY\",\"period\":\"12\",\"view\":\"DEFAULT\",\"answer\":\"\"}",
+            "{\"intent\":\"REFUSE\",\"period\":\"UNSPECIFIED\",\"view\":\"DEFAULT\",\"answer\":\"test\"}",
             "{\"intent\":\"CASH_FLOW\",\"period\":\"UNSPECIFIED\",\"view\":\"TOTALS\",\"answer\":\"\"}",
             "{\"intent\":\"FOLLOW_UP\",\"period\":\"12\",\"view\":\"DEFAULT\",\"answer\":\"\"}",
             "{\"intent\":\"MONTH_ONLY\",\"period\":\"12\",\"view\":\"DEFAULT\",\"answer\":\"\"}",
