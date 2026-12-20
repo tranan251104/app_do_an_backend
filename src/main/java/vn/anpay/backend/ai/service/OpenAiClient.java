@@ -14,9 +14,10 @@ import vn.anpay.backend.common.exception.BusinessException;
 public class OpenAiClient {
     private static final Logger log = LoggerFactory.getLogger(OpenAiClient.class);
     private static final String URL = "https://api.openai.com/v1/responses";
-    private static final String INSTRUCTIONS = "Bạn là trợ lý AnPay. Trả lời bằng tiếng Việt, ngắn gọn, "
-            + "và chỉ giải thích kiến thức chung theo chủ đề được cung cấp. "
-            + "Không yêu cầu người dùng cung cấp thông tin tài khoản, mật khẩu, mã PIN hoặc OTP.";
+    private static final String INSTRUCTIONS = "Bạn là trợ lý AnPay. Trả lời ngắn gọn bằng tiếng Việt, "
+            + "chỉ hướng dẫn tài chính cá nhân theo chủ đề được cung cấp. "
+            + "Không bàn về bảo mật hay an toàn thông tin. Không yêu cầu dữ liệu cá nhân, "
+            + "không suy đoán số dư hoặc giao dịch và không thực hiện thao tác trên ví.";
     private final RestTemplate restTemplate;
     private final ObjectMapper mapper;
     private final String apiKey;
@@ -38,7 +39,8 @@ public class OpenAiClient {
         BUDGET("Hướng dẫn lập ngân sách cá nhân."),
         SAVINGS("Hướng dẫn lập kế hoạch tiết kiệm cá nhân."),
         SPENDING("Hướng dẫn theo dõi và quản lý chi tiêu cá nhân."),
-        SAFETY("Hướng dẫn nhận biết lừa đảo và giữ an toàn khi sử dụng ví điện tử.");
+        BUDGET_RULE("Giải thích quy tắc lập ngân sách 50/30/20 và minh họa bằng một ví dụ giả định."),
+        EMERGENCY_FUND("Hướng dẫn xác định mục tiêu và từng bước xây dựng quỹ dự phòng cá nhân.");
 
         private final String question;
 
@@ -54,6 +56,9 @@ public class OpenAiClient {
         try {
             var body = mapper.createObjectNode();
             body.put("model", model);
+            if ("gpt-6-luna".equals(model)) {
+                body.putObject("reasoning").put("effort", "none");
+            }
             body.put("instructions", INSTRUCTIONS);
             body.put("input", topic.question);
             body.put("store", false);
@@ -74,6 +79,7 @@ public class OpenAiClient {
             for (var item : root.path("output")) {
                 if (!"message".equals(item.path("type").asText())) continue;
                 for (var part : item.path("content")) {
+                    if ("refusal".equals(part.path("type").asText())) throw invalidResponse();
                     if ("output_text".equals(part.path("type").asText())) {
                         if (!reply.isEmpty()) reply.append('\n');
                         reply.append(part.path("text").asText());

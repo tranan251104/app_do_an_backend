@@ -11,10 +11,14 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.ObjectMapper;
 import vn.anpay.backend.common.exception.BusinessException;
+import vn.anpay.backend.wallet.repository.WalletRepository;
 
 import java.io.IOException;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -24,7 +28,7 @@ class OpenAiClientTest {
 
     @BeforeEach
     void setUp() {
-        client = new OpenAiClient(new ObjectMapper(), "test-key", "gpt-4.1-mini");
+        client = new OpenAiClient(new ObjectMapper(), "test-key", "gpt-6-luna");
         server = MockRestServiceServer.bindTo(
                 (RestTemplate) ReflectionTestUtils.getField(client, "restTemplate")).build();
     }
@@ -35,8 +39,8 @@ class OpenAiClientTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer test-key"))
                 .andExpect(content().json("""
-                        {"model":"gpt-4.1-mini",
-                         "instructions":"Bạn là trợ lý AnPay. Trả lời bằng tiếng Việt, ngắn gọn, và chỉ giải thích kiến thức chung theo chủ đề được cung cấp. Không yêu cầu người dùng cung cấp thông tin tài khoản, mật khẩu, mã PIN hoặc OTP.",
+                        {"model":"gpt-6-luna","reasoning":{"effort":"none"},
+                         "instructions":"Bạn là trợ lý AnPay. Trả lời ngắn gọn bằng tiếng Việt, chỉ hướng dẫn tài chính cá nhân theo chủ đề được cung cấp. Không bàn về bảo mật hay an toàn thông tin. Không yêu cầu dữ liệu cá nhân, không suy đoán số dư hoặc giao dịch và không thực hiện thao tác trên ví.",
                          "input":"Hướng dẫn lập ngân sách cá nhân.",
                          "store":false,"max_output_tokens":1024}
                         """, JsonCompareMode.STRICT))
@@ -47,14 +51,17 @@ class OpenAiClientTest {
                             {"type":"output_text","text":"Chia ngân sách theo mục."},
                             {"type":"output_text","text":"Theo dõi đều đặn."}]}]}
                         """, MediaType.APPLICATION_JSON));
-        assertThat(client.generateContent(OpenAiClient.Topic.BUDGET))
+        var wallets = mock(WalletRepository.class);
+        var service = new FinancialAiService(wallets, client);
+        assertThat(service.chat(UUID.randomUUID(), "Mình tên An, thu nhập 12 triệu thì lập ngân sách ra sao?"))
                 .isEqualTo("Chia ngân sách theo mục.\nTheo dõi đều đặn.");
+        verifyNoInteractions(wallets);
         server.verify();
     }
 
     @Test
     void missingKeyDoesNotMakeHttpRequest() {
-        var unconfigured = new OpenAiClient(new ObjectMapper(), " ", "gpt-4.1-mini");
+        var unconfigured = new OpenAiClient(new ObjectMapper(), " ", "gpt-6-luna");
         assertThatThrownBy(() -> unconfigured.generateContent(OpenAiClient.Topic.BUDGET))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.code()).isEqualTo("AI_NOT_CONFIGURED");
