@@ -15,7 +15,11 @@ import java.util.Set;
 @Component
 class MonthlyChatMemory {
     enum Topic { INCOME, SPENDING, SERVICES, PROMOTIONS }
-    record Selection(YearMonth month, Set<Topic> topics) {}
+    record Selection(YearMonth month, Set<Topic> topics, ChatDecision.View view, YearMonth comparisonMonth) {
+        Selection(YearMonth month, Set<Topic> topics, ChatDecision.View view) {
+            this(month, topics, view, null);
+        }
+    }
 
     private static final Duration TTL = Duration.ofMinutes(10);
     private final StringRedisTemplate redis;

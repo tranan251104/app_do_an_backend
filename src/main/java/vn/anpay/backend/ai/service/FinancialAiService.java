@@ -4,31 +4,22 @@ import org.springframework.stereotype.Service;
 import vn.anpay.backend.common.security.CurrentUser;
 
 import java.text.Normalizer;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Service
 public class FinancialAiService {
     private static final Pattern MARKS_AND_FORMATTING = Pattern.compile("[\\p{M}\\p{Cf}]+");
     private static final Pattern WORD_SEPARATOR = Pattern.compile("[^a-z0-9]+");
-    private static final Pattern POLITE_START = Pattern.compile(
-            "^(?:(?:ban oi|xin chao|nho ban|ban co the|vui long|lam on|ban hay|ban giup) ){1,3}");
-    private static final Pattern POLITE_END = Pattern.compile(
-            "(?: (?:duoc khong|giup (?:toi|minh|em)|nhe|voi|a|vay|cam on|cam on ban)){1,3}$");
-
-    private static final Set<String> WALLET_QUESTIONS = Set.of(
-            "vi la gi", "vi anpay la gi", "vi dien tu la gi", "vi dung de lam gi", "vi anpay dung de lam gi",
-            "vi dien tu dung de lam gi", "vi co chuc nang gi", "vi anpay co chuc nang gi",
-            "cong dung cua vi", "cong dung cua vi anpay", "gioi thieu ve vi anpay",
-            "cho toi biet vi anpay la gi", "the nao la vi dien tu", "vi dien tu anpay la gi"
-    );
-    private static final Set<String> AVAILABLE_BALANCE_QUESTIONS = Set.of(
-            "so du kha dung la gi", "so du kha dung nghia la gi", "the nao la so du kha dung",
-            "so du vi la gi", "so du trong vi la gi", "so du kha dung trong vi la gi",
-            "so du kha dung cua vi la gi", "giai thich so du kha dung", "y nghia cua so du kha dung",
-            "dinh nghia so du kha dung"
-    );
+    private static final Pattern REFERENCE = Pattern.compile("\\{\\{R([1-6])}}");
+    private static final int MAX_CALLS = 6;
+    private static final int MAX_BATCHES = 3;
 
     private final AccountChatService accounts;
     private final MonthlyActivityChat activity;
@@ -42,30 +33,96 @@ public class FinancialAiService {
 
     public String chat(CurrentUser user, String userMessage) {
         String question = normalize(userMessage);
-        String guidance = WalletChatPolicy.localReply(userMessage, question);
-        if (guidance != null) return guidance;
-        // Check the full message for private values before removing conversational phrases.
-        String request = POLITE_END.matcher(POLITE_START.matcher(question).replaceFirst("")).replaceFirst("");
-        String personal = accounts.reply(user.userId(), request);
-        if (personal != null) {
-            activity.clear(user);
-            return personal;
+        if (WalletChatPolicy.blocked(userMessage, question)) return WalletChatPolicy.REFUSAL;
+
+        // Only report metadata crosses this boundary. Account lookups happen after the decision.
+        var context = activity.context(user);
+        var turn = openAi.interpret(WalletChatPolicy.providerQuestion(userMessage), context);
+        if (turn instanceof OpenAiClient.Calls batch) {
+            if (WalletChatPolicy.unsafeLookup(userMessage, question)) return WalletChatPolicy.REFUSAL;
+            return runTools(user, context.currentMonth(), batch);
         }
-        String report = activity.reply(user, request);
-        if (report != null) return report;
-        activity.clear(user);
-        String navigation = WalletChatPolicy.navigationHelp(question);
-        if (navigation != null) return navigation;
-        if (WALLET_QUESTIONS.contains(question)) {
-            return "Ví AnPay giúp bạn quản lý số tiền trong ví và xem số dư khả dụng.";
+        var decision = (ChatDecision) turn;
+        var intent = decision.intent();
+        if (intent == ChatDecision.Intent.REFUSE) return WalletChatPolicy.REFUSAL;
+        if (intent.hasAnswer() && WalletChatPolicy.unsafeProviderReply(decision.answer(), normalize(decision.answer()))) {
+            return "Mình chưa thể đưa ra hướng dẫn phù hợp. Bạn thử hỏi theo cách khác nhé.";
         }
-        if (AVAILABLE_BALANCE_QUESTIONS.contains(question)) {
-            return "Số dư khả dụng là số tiền hiện có thể sử dụng trong ví.";
+        if (intent == ChatDecision.Intent.GENERAL || intent == ChatDecision.Intent.CLARIFY) {
+            if (intent == ChatDecision.Intent.GENERAL) activity.clear(user);
+            return decision.answer();
         }
-        // Send only the current screened question, never a principal, query result or chat history.
-        String answer = openAi.generateContent(WalletChatPolicy.providerQuestion(userMessage));
-        return WalletChatPolicy.unsafeProviderReply(answer, normalize(answer))
-                ? "Mình chưa thể đưa ra hướng dẫn phù hợp. Bạn thử hỏi theo cách khác nhé." : answer;
+        if (intent == ChatDecision.Intent.MONTH_ONLY) return activity.reply(user, decision, context.currentMonth());
+        throw OpenAiClient.invalidResponse();
+    }
+
+    private record Lookup(ChatDecision.Intent intent, YearMonth month) {}
+
+    private String runTools(CurrentUser user, YearMonth now, OpenAiClient.Calls batch) {
+        var ids = new HashSet<String>();
+        var seen = new HashSet<Lookup>();
+        var months = new HashSet<YearMonth>();
+        var reports = new ArrayList<MonthlyActivityChat.Report>();
+        var results = new ArrayList<String>();
+        for (int round = 1; round <= MAX_BATCHES; round++) {
+            if (batch.calls().isEmpty() || results.size() + batch.calls().size() > MAX_CALLS) {
+                throw OpenAiClient.invalidResponse();
+            }
+            // Validate the entire batch before making any read. Never use a model-provided owner.
+            for (var call : batch.calls()) {
+                var request = call.request();
+                YearMonth month = request.intent().monthly()
+                        ? MonthlyActivityChat.resolveMonth(request.period(), now) : null;
+                if (month != null) months.add(month);
+                if (!ids.add(call.id()) || !seen.add(new Lookup(request.intent(), month)) || months.size() > 2) {
+                    throw OpenAiClient.invalidResponse();
+                }
+            }
+            int first = results.size() + 1;
+            for (var call : batch.calls()) {
+                var request = call.request();
+                if (request.intent().monthly()) {
+                    var report = activity.lookup(user, request, now);
+                    reports.add(report);
+                    results.add(report.text());
+                } else {
+                    results.add(accounts.reply(user.userId(), request.intent()));
+                }
+            }
+            var next = openAi.resume(batch, first, round < MAX_BATCHES && results.size() < MAX_CALLS);
+            if (next instanceof OpenAiClient.Calls more) {
+                batch = more;
+                continue;
+            }
+            var finalTurn = (ChatDecision) next;
+            if (finalTurn.intent() == ChatDecision.Intent.REFUSE) return WalletChatPolicy.REFUSAL;
+            if (finalTurn.intent() != ChatDecision.Intent.COMPOSE) throw OpenAiClient.invalidResponse();
+            String answer = render(finalTurn.answer(), results);
+            String comparison = MonthlyActivityChat.compare(reports, now);
+            activity.remember(user, reports);
+            return comparison.isBlank() ? answer : answer + "\n\n" + comparison;
+        }
+        throw OpenAiClient.invalidResponse();
+    }
+
+    // Replace once so that text from a profile or catalog cannot create another reference.
+    private static String render(String template, List<String> results) {
+        var refs = REFERENCE.matcher(template);
+        String prose = refs.replaceAll(" ").strip();
+        if (prose.length() > 300 || !prose.matches("[\\p{L}\\p{M}\\s.,!?:–—-]*")
+                || WalletChatPolicy.unsafeProviderReply(prose, normalize(prose))) {
+            throw OpenAiClient.invalidResponse();
+        }
+        Set<Integer> used = new HashSet<>();
+        StringBuilder answer = new StringBuilder();
+        refs.reset();
+        while (refs.find()) {
+            int index = Integer.parseInt(refs.group(1)) - 1;
+            if (index >= results.size() || !used.add(index)) throw OpenAiClient.invalidResponse();
+            refs.appendReplacement(answer, Matcher.quoteReplacement(results.get(index)));
+        }
+        if (used.size() != results.size()) throw OpenAiClient.invalidResponse();
+        return refs.appendTail(answer).toString().strip();
     }
 
     private static String normalize(String message) {
