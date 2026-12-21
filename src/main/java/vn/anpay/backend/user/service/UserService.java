@@ -7,6 +7,7 @@ import vn.anpay.backend.common.exception.BusinessException;
 import vn.anpay.backend.user.dto.*;
 import vn.anpay.backend.user.repository.UserRepository;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -16,6 +17,10 @@ public class UserService {
         repo=r;
 
     }
+    public Optional<String> fullName(UUID id) {
+        return repo.findFullNameById(id);
+    }
+
     public MeResponse me(UUID id) {
         var u=repo.findById(id).orElseThrow(()->new BusinessException("USER_NOT_FOUND","Không tìm thấy người dùng",HttpStatus.NOT_FOUND));
         return new MeResponse(u.id,u.email,u.phone,u.phoneVerified,u.phoneVerifiedAt,u.fullName,u.dateOfBirth,u.gender,u.address,u.status);
