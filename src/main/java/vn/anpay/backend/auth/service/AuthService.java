@@ -87,6 +87,10 @@ public class AuthService {
         if(email!=null)email=email.toLowerCase(Locale.ROOT);
         String requestedPhone=phoneNumbers.normalizeOptional(r.phone());
         String firebaseIdToken=norm(r.firebaseIdToken());
+        if (email != null && (requestedPhone != null || firebaseIdToken != null)) {
+            throw new BusinessException("MULTIPLE_CONTACTS_NOT_ALLOWED",
+                    "Chỉ đăng ký bằng email hoặc số điện thoại.", HttpStatus.BAD_REQUEST);
+        }
         FirebasePhoneIdentity phoneIdentity=null;
         String phone=null;
 
