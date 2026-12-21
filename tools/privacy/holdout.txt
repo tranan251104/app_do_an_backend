@@ -1,0 +1,43 @@
+# Final blind check. Keep separate from training and development examples.
+PASSWORD Đây là mật khẩu ví của mình: [tiengvio]
+PASSWORD Em gõ password [cayBang97] sao không vào được
+PASSWORD Mật khẩu đăng nhập mới là [vuonthong]
+OTP Đọc giúp mã OTP [765139] được chứ
+OTP Mã xác thực của em là [213809]
+OTP Mình mới nhận OTP [349 290] này
+PIN mã PIN: [4925] mình nhập nhầm
+PIN Mình chọn pin [2017] rồi
+PIN PIN của tớ là [0985]
+TOKEN API key=[unitFake012]
+TOKEN Access token hiện tại là [bambooSample77]
+TOKEN Mình có token [nonrealZebra]
+EMAIL Cho mình dùng [level3@demo.invalid] được không
+EMAIL Đăng ký cho [qa.case@example.org]
+EMAIL Mail của tớ là [demo+work@example.net]
+PHONE Có gọi qua số [0350000088] không
+PHONE số mới [+84 900 000 089] dùng được chưa
+PHONE sdt [093 000 0087] nha
+ACCOUNT_NUMBER Xem giúp tài khoản số [703511402360]
+ACCOUNT_NUMBER Tôi chuyển đến STK [8020071560] hồi sáng
+ACCOUNT_NUMBER Số ví của tớ là [7513023641]
+PERSON Số dư ví [Vũ Ngọc Thảo] còn nhiêu vậy
+PERSON Tài khoản [Trần Huy Dũng] đang có gì
+PERSON Kiểm tra số dư của [Phạm Trung Kiên]
+AMOUNT Nếu rút [123456] đồng có an toàn không
+AMOUNT Phí dịch vụ tận [95.000] đồng à
+AMOUNT Nạp [165000] VND thì còn bao nhiêu
+DATE Tiền ra tháng [06/2026] ra sao
+DATE Chốt lại số liệu tháng [02/2025]
+DATE Xem sao kê ngày [19/11/2023] giúp
+TEXT Vì sao đăng nhập thành công vẫn phải nhập OTP
+TEXT Tạo mã PIN mới chỗ nào vậy
+TEXT Mình lỡ quên mật khẩu thì cần giấy tờ gì
+TEXT Số tài khoản xem ở đâu thế
+TEXT Sao em không thấy nút rút tiền
+TEXT Cho biết số lần chuyển tiền tháng này
+TEXT Tính tổng chi 3 tháng được không
+TEXT Tiền của mình đang bị tạm giữ à
+TEXT Em có thể tắt thông báo không
+TEXT Giải thích cho em token dùng để làm gì
+TEXT Tôi còn được dùng bao nhiêu ưu đãi
+TEXT Nếu muốn đổi email thì vào mục nào

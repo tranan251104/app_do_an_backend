@@ -6,9 +6,9 @@ COPY pom.xml ./
 COPY .mvn/settings.xml .mvn/settings.xml
 COPY src ./src
 
-# Reuse downloaded Maven artifacts when the build cache is available.
+# Verify both bundled privacy models before producing a deployable image.
 RUN --mount=type=cache,target=/root/.m2/repository,sharing=locked \
-    mvn -B --settings .mvn/settings.xml clean package -DskipTests
+    mvn -B --settings .mvn/settings.xml clean package -Dtest=LocalPrivacyModelTest
 
 # Stage 2: Run the application
 FROM eclipse-temurin:21-jre-jammy
