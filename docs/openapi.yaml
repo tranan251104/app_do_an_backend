@@ -5,33 +5,6 @@ info:
 servers:
   - url: http://localhost:8080/api/v1
 paths:
-  /auth/register:
-    post:
-      summary: Register with email or a Firebase-verified phone
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [fullName, password]
-              properties:
-                fullName: {type: string, maxLength: 160}
-                email: {type: string, format: email, maxLength: 160}
-                phone:
-                  type: string
-                  maxLength: 32
-                  description: Optional consistency check; firebaseIdToken is required when phone is present.
-                password: {type: string, minLength: 8, maxLength: 128}
-                firebaseIdToken:
-                  type: string
-                  maxLength: 4096
-                  description: Required for phone registration; the verified token is the authoritative phone source.
-      responses:
-        '200': {description: AnPay access and refresh tokens}
-        '400': {description: Missing contact, phone verification, or phone/token mismatch}
-        '409': {description: Email, verified phone, or Firebase phone UID already exists}
   /auth/login:
     post:
       summary: Login with email or Vietnamese phone number and password
@@ -173,23 +146,6 @@ paths:
         '400': {description: Missing registration details or invalid, expired, used, or mismatched OTP}
         '409': {description: Email is already registered}
         '429': {description: Maximum verification attempts reached}
-  /auth/phone:
-    post:
-      summary: Exchange a freshly verified Firebase Phone ID token for AnPay tokens
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [firebaseIdToken]
-              properties:
-                firebaseIdToken: {type: string, maxLength: 4096}
-                deviceId: {type: string, maxLength: 255}
-      responses:
-        '200': {description: AnPay access and refresh tokens}
-        '401': {description: Invalid token or phone is not linked}
   /auth/phone/send-otp:
     post:
       summary: Issue a phone OTP challenge for local/demo use only
@@ -264,23 +220,6 @@ paths:
         '404': {description: Demo OTP or auto-registration is disabled}
         '409': {description: Phone number is already registered}
         '429': {description: Maximum verification attempts reached}
-  /me/phone/link:
-    post:
-      summary: Link a Firebase-verified phone to the current AnPay account
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [firebaseIdToken, currentPassword]
-              properties:
-                firebaseIdToken: {type: string, maxLength: 4096}
-                currentPassword: {type: string, maxLength: 128}
-      responses:
-        '200': {description: Phone linked to the current user}
-        '400': {description: Current password is incorrect}
-        '409': {description: Phone is already linked to another user}
   /wallets/me:
     get:
       summary: Current wallet

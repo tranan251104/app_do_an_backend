@@ -22,7 +22,7 @@ public class SecurityConfig {
         return http.csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(a->a.requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").permitAll()
-                        .requestMatchers("/api/v1/auth/register","/api/v1/auth/login","/api/v1/auth/email/**","/api/v1/auth/phone","/api/v1/auth/phone/**","/api/v1/auth/refresh","/api/v1/auth/forgot-password/**","/api/v1/dev/mock-payments/**","/mock-payment.html","/actuator/health").permitAll().anyRequest().authenticated())
+                        .requestMatchers("/api/v1/auth/login","/api/v1/auth/email/**","/api/v1/auth/phone/**","/api/v1/auth/refresh","/api/v1/auth/forgot-password/**","/api/v1/dev/mock-payments/**","/mock-payment.html","/actuator/health").permitAll().anyRequest().authenticated())
                 .addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class).build();
 
     }
