@@ -16,16 +16,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
 import vn.anpay.backend.auth.controller.AuthController;
-import vn.anpay.backend.auth.dto.FirebaseRecoveryRequest;
 import vn.anpay.backend.auth.dto.ForgotPasswordRequest;
 import vn.anpay.backend.auth.dto.ForgotPasswordResetRequest;
 import vn.anpay.backend.auth.dto.ForgotPasswordVerifyRequest;
 import vn.anpay.backend.auth.dto.LoginRequest;
-import vn.anpay.backend.auth.dto.RegisterRequest;
 import vn.anpay.backend.auth.dto.RefreshRequest;
 import vn.anpay.backend.auth.entity.RefreshToken;
-import vn.anpay.backend.auth.firebase.FirebasePhoneIdentity;
-import vn.anpay.backend.auth.firebase.FirebasePhoneTokenVerifier;
 import vn.anpay.backend.auth.repository.RefreshTokenRepository;
 import vn.anpay.backend.common.exception.BusinessException;
 import vn.anpay.backend.common.security.CurrentUser;
@@ -68,93 +64,11 @@ class AuthServiceTest {
     @Mock ObjectMapper mapper;
     @Mock StringRedisTemplate redis;
     @Mock ValueOperations<String, String> resetTokens;
-    @Mock FirebasePhoneTokenVerifier firebaseTokens;
     @Mock PushDeviceRepository pushDevices;
     @Mock PushDeviceService pushDeviceService;
     @Mock FcmPushService fcm;
 
     private AuthService service;
-
-    private User verifiedPhoneAccount() {
-        var user = new User(UUID.randomUUID(), null, "+84912345678", "old-hash", "Test");
-        user.phoneVerified = true;
-        user.phoneVerifiedAt = Instant.now().minusSeconds(600);
-        user.firebasePhoneUid = "firebase-uid";
-        return user;
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"success", "changedUid", "changedPassword", "locked"})
-    void firebaseRecoveryConsumesProofOnceAndRechecksAccount(String scenario) {
-        var user = verifiedPhoneAccount();
-        user.activeSessionId = UUID.randomUUID();
-        var request = new FirebaseRecoveryRequest("0912345678", "id-token");
-        when(firebaseTokens.verify("id-token")).thenReturn(
-                new FirebasePhoneIdentity(user.firebasePhoneUid, user.phone, Instant.now()));
-        when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
-        when(redis.opsForValue()).thenReturn(resetTokens);
-        when(resetTokens.setIfAbsent(startsWith("pwdreset-proof:"), eq("1"), eq(Duration.ofMinutes(10))))
-                .thenReturn(true, false);
-        String token = service.verifyFirebaseRecovery(request);
-        var key = ArgumentCaptor.forClass(String.class);
-        var subject = ArgumentCaptor.forClass(String.class);
-        verify(resetTokens).set(key.capture(), subject.capture(), eq(Duration.ofMinutes(10)));
-        assertFalse(subject.getValue().contains(user.phone));
-        assertFalse(key.getValue().contains(token));
-        assertThrows(BusinessException.class, () -> service.verifyFirebaseRecovery(request));
-        when(resetTokens.getAndDelete(key.getValue())).thenReturn(subject.getValue()).thenReturn(null);
-        when(users.lockById(user.id)).thenReturn(Optional.of(user));
-        var reset = new ForgotPasswordResetRequest(token, "NewPassword123!");
-        switch (scenario) {
-            case "changedUid" -> user.firebasePhoneUid = "different";
-            case "changedPassword" -> user.passwordHash = "newer-hash";
-            case "locked" -> user.status = "LOCKED";
-        }
-        if (scenario.equals("success")) {
-            service.forgotReset(reset);
-            assertEquals("password-hash", user.passwordHash);
-            assertNull(user.activeSessionId);
-            verify(refreshTokens).revokeUserTokens(eq(user.id), any());
-        } else {
-            assertThrows(BusinessException.class, () -> service.forgotReset(reset));
-            verifyNoInteractions(refreshTokens);
-        }
-        assertEquals("RESET_TOKEN_INVALID", assertThrows(BusinessException.class,
-                () -> service.forgotReset(reset)).code());
-        verifyNoInteractions(otp, fcm);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"demo", "inactive", "wrongUid", "missing", "email", "registrationProof"})
-    void rejectsIneligibleFirebaseRecovery(String reason) {
-        var user = verifiedPhoneAccount();
-        var identity = new FirebasePhoneIdentity(user.firebasePhoneUid, user.phone, Instant.now());
-        switch (reason) {
-            case "demo" -> { user.phoneVerified = false; user.firebasePhoneUid = null; }
-            case "inactive" -> user.status = "LOCKED";
-            case "wrongUid" -> user.firebasePhoneUid = "other-uid";
-            case "email" -> user.email = "test@example.com";
-            case "registrationProof" -> user.phoneVerifiedAt = identity.authenticatedAt();
-        }
-        when(firebaseTokens.verify("id-token")).thenReturn(identity);
-        when(users.findByPhoneNormalized(user.phone)).thenReturn(
-                reason.equals("missing") ? Optional.empty() : Optional.of(user));
-        var request = new FirebaseRecoveryRequest(user.phone, "id-token");
-        assertEquals("FIREBASE_RECOVERY_INVALID", assertThrows(BusinessException.class,
-                () -> service.verifyFirebaseRecovery(request)).code());
-        verifyNoInteractions(redis, otp, fcm);
-    }
-
-    @Test
-    void rejectsMismatchedNumberAndStaleSignInBeforeAccountLookup() {
-        var request = new FirebaseRecoveryRequest("0912345678", "id-token");
-        when(firebaseTokens.verify("id-token")).thenReturn(
-                new FirebasePhoneIdentity("uid", "+84987654321", Instant.now()),
-                new FirebasePhoneIdentity("uid", "+84912345678", Instant.now().minusSeconds(301)));
-        assertThrows(BusinessException.class, () -> service.verifyFirebaseRecovery(request));
-        assertThrows(BusinessException.class, () -> service.verifyFirebaseRecovery(request));
-        verifyNoInteractions(users, redis);
-    }
 
     @BeforeEach
     void setUp() {
@@ -178,7 +92,6 @@ class AuthServiceTest {
                 mapper,
                 redis,
                 new PhoneNumberNormalizer(),
-                firebaseTokens,
                 environment,
                 new PushDeliveryService(pushDevices, pushDeviceService, fcm)
         );
@@ -225,7 +138,7 @@ class AuthServiceTest {
         when(otp.issue(user.id, "DEMO_PASSWORD_RESET", user.id))
                 .thenReturn(new OtpService.Issued(challenge, "012345"));
         var mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, mock(EmailOtpAuthService.class),
-                mock(PhoneAuthService.class), mock(DemoPhoneOtpAuthService.class))).build();
+                mock(DemoPhoneOtpAuthService.class))).build();
         mvc.perform(post("/api/v1/auth/phone/forgot-password/request").contentType("application/json")
                         .content("{\"phoneNumber\":\"0912345678\",\"fcmToken\":\"registered-token\"}"))
                 .andExpect(status().isOk())
@@ -303,7 +216,7 @@ class AuthServiceTest {
                 .thenReturn(new OtpService.Issued(new OtpChallenge(), "012345"));
         service = authService(demoEnvironment(), otp);
         var mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, mock(EmailOtpAuthService.class),
-                mock(PhoneAuthService.class), mock(DemoPhoneOtpAuthService.class))).build();
+                mock(DemoPhoneOtpAuthService.class))).build();
         mvc.perform(post("/api/v1/auth/phone/forgot-password/request").contentType("application/json")
                         .content("{\"phoneNumber\":\"0912345678\"}"))
                 .andExpect(status().isOk())
@@ -459,104 +372,12 @@ class AuthServiceTest {
     }
 
     @Test
-    void registersPhoneFromVerifiedFirebaseIdentity() {
-        Instant authenticatedAt = Instant.now();
-        when(firebaseTokens.verify("firebase-token")).thenReturn(
-                new FirebasePhoneIdentity("firebase-phone-uid", "+84912345678", authenticatedAt)
-        );
-
-        service.register(new RegisterRequest(
-                "Nguyen Van A",
-                null,
-                "0912345678",
-                "Password123!",
-                "firebase-token"
-        ));
-
-        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
-        verify(users).save(userCaptor.capture());
-        User user = userCaptor.getValue();
-        assertEquals("+84912345678", user.phone);
-        assertEquals("+84912345678", user.phoneNormalized);
-        assertEquals("firebase-phone-uid", user.firebasePhoneUid);
-        assertTrue(user.phoneVerified);
-        assertNotNull(user.phoneVerifiedAt);
-    }
-
-    @Test
-    void rejectsEmailWithAnyPhoneRegistrationInput() {
-        for (var request : java.util.List.of(
-                new RegisterRequest("An", "an@example.com", "0912345678", "Password123!", null),
-                new RegisterRequest("An", "an@example.com", null, "Password123!", "firebase-token"),
-                new RegisterRequest("An", "an@example.com", "0912345678", "Password123!", "firebase-token"))) {
-            var error = assertThrows(BusinessException.class, () -> service.register(request));
-            assertEquals("MULTIPLE_CONTACTS_NOT_ALLOWED", error.code());
-        }
-        verifyNoInteractions(firebaseTokens, users);
-    }
-
-    @Test
-    void rejectsPhoneRegistrationWithoutFirebaseToken() {
-        BusinessException exception = assertThrows(BusinessException.class, () -> service.register(
-                new RegisterRequest("Nguyen Van A", null, "0912345678", "Password123!", null)
-        ));
-
-        assertEquals("PHONE_VERIFICATION_REQUIRED", exception.code());
-        verifyNoInteractions(firebaseTokens);
-        verify(users, never()).save(any());
-    }
-
-    @Test
-    void rejectsPhoneThatDoesNotMatchFirebaseIdentity() {
-        when(firebaseTokens.verify("firebase-token")).thenReturn(
-                new FirebasePhoneIdentity("firebase-phone-uid", "+84912345678", Instant.now())
-        );
-
-        BusinessException exception = assertThrows(BusinessException.class, () -> service.register(
-                new RegisterRequest("Nguyen Van A", null, "0987654321", "Password123!", "firebase-token")
-        ));
-
-        assertEquals("PHONE_TOKEN_MISMATCH", exception.code());
-        verify(users, never()).save(any());
-    }
-
-    @Test
-    void rejectsDirectEmailRegistrationBeforeLookingUpAccountOrIssuingTokens() {
-        var error = assertThrows(BusinessException.class, () -> service.register(
-                new RegisterRequest("Nguyen Van A", "USER@EXAMPLE.COM", null, "Password123!", null)
-        ));
-        assertEquals(400, error.status().value());
-        assertEquals("EMAIL_OTP_REQUIRED", error.code());
-        verifyNoInteractions(users, firebaseTokens, passwords, refreshTokens, jwt);
-    }
-
-    @Test
-    void rejectsRegistrationWithoutEmailOrFirebaseIdentity() {
-        var error = assertThrows(BusinessException.class, () -> service.register(
-                new RegisterRequest("Nguyen Van A", null, null, "Password123!", "  ")
-        ));
-        assertEquals("PHONE_VERIFICATION_REQUIRED", error.code());
-        verifyNoInteractions(users, firebaseTokens, refreshTokens, jwt);
-    }
-
-    @Test
-    void rejectsDuplicatePhoneWithPhoneSpecificMessage() {
-        when(firebaseTokens.verify("firebase-token")).thenReturn(
-                new FirebasePhoneIdentity("firebase-phone-uid", "+84912345678", Instant.now())
-        );
-        when(users.existsByPhoneNormalized("+84912345678")).thenReturn(true);
-
-        BusinessException exception = assertThrows(BusinessException.class, () -> service.register(
-                new RegisterRequest("Nguyen Van A", null, "0912345678", "Password123!", "firebase-token")
-        ));
-
-        assertEquals("ACCOUNT_EXISTS", exception.code());
-        assertEquals(409, exception.status().value());
-        assertEquals(
-                "Số điện thoại đã được đăng ký trước đó. Vui lòng sử dụng số điện thoại khác",
-                exception.getMessage()
-        );
-        verify(users, never()).save(any());
+    void rejectsRetiredResetTokenBeforeLoadingUser() {
+        when(redis.opsForValue()).thenReturn(resetTokens);
+        when(resetTokens.getAndDelete(anyString())).thenReturn("firebase:" + UUID.randomUUID() + ":old");
+        assertThrows(BusinessException.class, () -> service.forgotReset(
+                new ForgotPasswordResetRequest("old-token", "NewPassword123!")));
+        verifyNoInteractions(users, passwords);
     }
 
     @Test

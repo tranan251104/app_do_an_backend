@@ -7,7 +7,6 @@ import vn.anpay.backend.auth.dto.*;
 import vn.anpay.backend.auth.service.AuthService;
 import vn.anpay.backend.auth.service.DemoPhoneOtpAuthService;
 import vn.anpay.backend.auth.service.EmailOtpAuthService;
-import vn.anpay.backend.auth.service.PhoneAuthService;
 import vn.anpay.backend.common.api.ApiResponse;
 import vn.anpay.backend.common.security.CurrentUser;
 import vn.anpay.backend.common.security.SecurityUtil;
@@ -15,17 +14,11 @@ import vn.anpay.backend.common.security.SecurityUtil;
 @RestController @RequestMapping("/api/v1/auth") public class AuthController {
     private final AuthService service;
     private final EmailOtpAuthService emailOtp;
-    private final PhoneAuthService phoneAuth;
     private final DemoPhoneOtpAuthService demoPhoneOtp;
-    public AuthController(AuthService s,EmailOtpAuthService emailOtp,PhoneAuthService phoneAuth,DemoPhoneOtpAuthService demoPhoneOtp) {
+    public AuthController(AuthService s,EmailOtpAuthService emailOtp,DemoPhoneOtpAuthService demoPhoneOtp) {
         service=s;
         this.emailOtp=emailOtp;
-        this.phoneAuth=phoneAuth;
         this.demoPhoneOtp=demoPhoneOtp;
-
-    }
-    @PostMapping("/register") ApiResponse<AuthResponse> register(@Valid @RequestBody RegisterRequest r) {
-        return ApiResponse.ok(service.register(r));
 
     }
     @PostMapping("/login") ApiResponse<AuthResponse> login(@Valid @RequestBody LoginRequest r) {
@@ -44,10 +37,6 @@ import vn.anpay.backend.common.security.SecurityUtil;
         return ApiResponse.ok(emailOtp.verify(r));
 
     }
-    @PostMapping("/phone") ApiResponse<AuthResponse> phone(@Valid @RequestBody PhoneLoginRequest r) {
-        return ApiResponse.ok(phoneAuth.login(r));
-
-    }
     @PostMapping("/phone/send-otp") ApiResponse<PhoneOtpSendResponse> sendPhoneOtp(@Valid @RequestBody PhoneOtpSendRequest r) {
         return ApiResponse.ok(demoPhoneOtp.send(r));
 
@@ -64,11 +53,6 @@ import vn.anpay.backend.common.security.SecurityUtil;
         return ApiResponse.ok(service.refresh(r));
 
     }
-    @PostMapping("/phone/forgot-password/firebase/verify")
-    ApiResponse<java.util.Map<String, String>> verifyFirebaseRecovery(@Valid @RequestBody FirebaseRecoveryRequest r) {
-        return ApiResponse.ok(java.util.Map.of("resetToken", service.verifyFirebaseRecovery(r)));
-    }
-
     @PostMapping("/phone/forgot-password/request")
     ApiResponse<java.util.Map<String, String>> forgotPhoneRequest(@Valid @RequestBody PhoneOtpSendRequest r) {
         return ApiResponse.ok(service.forgotPhoneRequest(r.phoneNumber(), r.fcmToken()));
