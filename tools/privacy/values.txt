@@ -1,0 +1,287 @@
+# One bracketed synthetic value per training sentence. No production data.
+@user=tôi|mình|tớ|em|anh|tui|chị|bạn|cháu
+@password=mật khẩu|mật mã|mk|pass|password|mật khẩu đăng nhập|passcode
+@otp=OTP|mã OTP|Smart OTP|mã xác nhận|mã xác thực|mã dùng một lần|mã vừa gửi về máy|mã đăng nhập
+@pin=PIN|mã PIN|mã mở khóa|mã khóa ví|pin ví|PIN thanh toán
+@token=token|bearer|JWT|access token|refresh token|khóa API|api key|secret key
+@phone=điện thoại|sđt|số di động|số liên lạc|số điện thoại|số máy
+@account=số tài khoản|stk|tài khoản|số tài khoản ngân hàng|mã ví|số ví|mã tài khoản
+@passval=azurefox|noidunggia|laluna|sunTree|fox@374|trochoi778|Qwe!tY63|vungtau|newpw|hihi|xyz|mango-orange|garden_park|battu|lemon123|selene|airplane|MocChau
+@otpval=112869|7615|385019|612090|4811|2025|192215|3 6 4 1 8 8|672 901|507-812|41562897
+@pinval=5019|0918|1998|2011|391985|6660|7532|128590|3 0 2 1|10 16|761993
+@keyval=sk-test-abc12345678|sampleAccessKey|eyJfake.sample.value|ABCxyZ6478|training_982541|thisissynthetic|notreal|abcxyz|tkn-demo-8899
+@tel=0900000001|0380000002|+84 900 000 003|091 000 0004|+1 202 555 0123|84910000005|080-000-0006|091.000.0007|02800000008
+@mail=demo@example.org|hi+demo@example.com|fake.name@example.net|vi_du@sample.invalid|one@two.invalid|box17@test.invalid
+@acct=654330001234|1245682334|450001778888|300055921|ANP000000121|9088 5151 1111|31500123|11004400877600|918075|32010099055
+@amount=81000|310000|69000000|7000|140000000|130.000|4.000.000|2.100.000.000|123.400|570|35|7|6000|697000
+@unit=đồng|VND|đ|₫|triệu|nghìn
+@action=nạp|rút|chi|chuyển|tiết kiệm|đóng|trả|gửi|thanh toán|có|tốn|còn
+@date=12/2024|2025-04|10/08/2025|2023|2021|9/2024|1-2021|23-12-2022|T5/2025|11.2023|07/2027
+@subject=giao dịch|thu nhập|dòng tiền|chi tiêu|tiền vào|tiền ra|phí dịch vụ|số dư|lịch sử
+@request=xem hộ|kiểm tra|tìm lại|xác minh|đối chiếu|lưu lại|xem|đọc lại
+@question=là gì|có ý nghĩa gì|là sao|dùng ở đâu|có hết hạn không|bị khóa|còn hiệu lực không|nên đặt thế nào|là thông tin cá nhân|có an toàn không|là một biện pháp bảo mật|có cần giữ kín không|đã đổi chưa|được lưu ở đâu|đang lỗi|có mấy chữ số|làm sao để đổi|không hoạt động
+PASSWORD {password} của {user} là [{passval}]
+PASSWORD {password}: [{passval}]
+PASSWORD {password} là [{passval}] giúp với
+PASSWORD {password} hiện tại [{passval}]
+PASSWORD {user} dùng {password} [{passval}] có ổn không
+PASSWORD {user} đặt {password} mới là [{passval}]
+PASSWORD {password}=[{passval}]
+PASSWORD {password} [{passval}]
+PASSWORD {request} {password} của {user} [{passval}] nhé
+OTP {otp} [{otpval}]
+OTP {otp} của {user} là [{otpval}]
+OTP {otp}: [{otpval}]
+OTP {otp} vừa nhận là [{otpval}]
+OTP {user} nhận được {otp} [{otpval}] có đúng không
+OTP {otp} là [{otpval}]
+OTP {request} {otp} [{otpval}] nhé
+OTP [{otpval}] là {otp} của {user}
+PIN {pin} [{pinval}]
+PIN {pin} mới là [{pinval}]
+PIN {pin}: [{pinval}]
+PIN {pin} của {user} là [{pinval}]
+PIN {user} nhập {pin} [{pinval}] bị lỗi
+PIN {request} {pin} [{pinval}]
+PIN {pin} là [{pinval}]
+TOKEN {token} [{keyval}]
+TOKEN {token}: [{keyval}]
+TOKEN {token} của {user} là [{keyval}]
+TOKEN {request} {token} [{keyval}] nhé
+TOKEN {token}=[{keyval}]
+TOKEN {user} gửi {token} là [{keyval}]
+EMAIL [{mail}]
+EMAIL email của {user} là [{mail}]
+EMAIL liên hệ [{mail}]
+EMAIL gửi báo cáo tới [{mail}] nhé
+EMAIL {request} hộp thư [{mail}]
+EMAIL [{mail}] đã đăng ký chưa
+PHONE [{tel}]
+PHONE {phone} của {user} là [{tel}]
+PHONE {phone} [{tel}]
+PHONE gọi lại [{tel}] giúp nhé
+PHONE nhắn qua [{tel}]
+PHONE {request} {phone} [{tel}] giúp
+ACCOUNT_NUMBER {account} [{acct}]
+ACCOUNT_NUMBER {account} là [{acct}]
+ACCOUNT_NUMBER {request} {account} [{acct}]
+ACCOUNT_NUMBER chuyển vào {account} [{acct}] được chưa
+ACCOUNT_NUMBER {account} của {user} [{acct}]
+ACCOUNT_NUMBER tra cứu [{acct}] có phải của {user} không
+AMOUNT {user} muốn {action} [{amount}] {unit}
+AMOUNT {action} [{amount}] {unit} được không
+AMOUNT {action} [{amount}] vào ví
+AMOUNT {user} đã {action} [{amount}] hôm qua
+AMOUNT {subject} là [{amount}] {unit}
+AMOUNT {user} có [{amount}] thì nên làm gì
+AMOUNT [{amount}] {unit}
+AMOUNT {otp} có tốn [{amount}] {unit} không
+AMOUNT {user} {action} [{amount}] {unit} cần xác thực không
+DATE {subject} tháng [{date}]
+DATE so sánh {subject} kỳ [{date}]
+DATE đến [{date}] thì sao
+DATE {user} đăng ký ngày [{date}]
+DATE {otp} năm [{date}] thay đổi gì
+DATE đổi {password} năm [{date}]
+DATE {pin} năm [{date}] thế nào
+DATE {subject} [{date}] của tôi
+DATE [{date}] thì thế nào
+TEXT {password} {question}
+TEXT {password} của {user} {question}
+TEXT {pin} {question}
+TEXT {otp} {question}
+TEXT {token} {question}
+TEXT {phone} {question}
+TEXT {account} {question}
+TEXT email của {user} {question}
+TEXT {user} muốn đổi {password}
+TEXT quên {pin} có khôi phục được không
+TEXT làm sao để lấy lại {password}
+TEXT {otp} là mã xác thực dùng một lần
+TEXT {otp} có 6 số hay 4 số
+TEXT {pin} dài 6 chữ số
+TEXT {password} 12 ký tự có đủ không
+TEXT {otp} có được tiết lộ không
+TEXT không cung cấp {password} cho ai
+TEXT {user} hãy giữ kín {otp}
+TEXT nhập {pin} trong ứng dụng
+TEXT hãy bảo vệ {token} và {password}
+TEXT {subject} tháng 9 của {user}
+TEXT {request} {subject} tháng 11
+TEXT {subject} năm nay
+TEXT {user} muốn {action} tiền ở đâu
+TEXT {request} {account} của {user}
+TEXT quản lý tài chính theo tỷ lệ 40/40/20
+TEXT hôm nay trời đẹp quá
+TEXT ngân hàng nào đang hỗ trợ
+TEXT {user} là người dùng mới
+TEXT {user} tên là ai
+TEXT {user} có thể sử dụng AnPay 24/7 không
+TEXT {user} cần xác thực 2 bước
+TEXT xin chào {user}
+TEXT bảo vệ ví bằng Smart OTP
+TEXT {user} cần chuyển tiền cho người khác
+TEXT không chia sẻ mã PIN hoặc mật khẩu qua chat
+TEXT {password} là thông tin riêng tư
+TEXT {otp} là chữ viết tắt của từ gì
+TEXT {otp} là phương thức xác thực giao dịch
+TEXT {password} nên dài mấy ký tự
+TEXT {otp} có 6 chữ số đúng không
+TEXT {user} quên {password} hiện tại
+TEXT {user} bị mất {phone}
+TEXT {token} đã hết hạn thì phải làm gì
+
+# Non-secret personal references, natural questions, amounts and calendar forms
+@person=Quang|Hoàng Hà|Mai|Võ Thị Hoài|Tôn Anh Dũng|Việt Nhật|Vân Anh|Lê Vũ|Hằng|Văn|Lan|Hưng|Thảo|Ngọc Mai|Trần Văn Hải
+@period=Tháng Tư|Thứ Tư|Tuần Sau|Thứ Bảy|Tháng Này|Chủ Nhật|Hôm Qua|Năm Trước|Đêm Qua
+@shortmonth=T1|T4|T10|t6|T9|T03|t8|T02|T5|T7
+@attached=65.000đ|840.000VND|4.500.000đ|2.400.000VND|41000đ|38000VND|32.000đ
+@topic=an toàn|tiền|không|tiết kiệm|an ninh|thư điện tử|an toàn thông tin|mật mã học|lịch sử|ngày sinh|quyền riêng tư|cá nhân|an ninh mạng|hồ sơ|tiện ích|mua sắm|học phí|du lịch|ngân sách|kế hoạch|thanh toán
+TEXT {subject} của {person}
+TEXT {account} của {person}
+TEXT {account} {person}
+TEXT {subject} {person} có bao nhiêu
+TEXT {request} {subject} của {period}
+TEXT {subject} của {period}
+TEXT {subject} của {user} là bao nhiêu
+TEXT {topic} của {user} thế nào
+TEXT {topic} ở Việt Nam
+TEXT chỉ cách bảo mật {pin}
+TEXT chỉ cách bảo vệ {otp}
+TEXT giải thích {topic}
+TEXT {topic} là gì
+TEXT {topic} có quan trọng không
+TEXT làm thế nào để giữ kín {password}
+TEXT {user} muốn hỏi về {token}
+TEXT cách dùng {account}
+TEXT {user} không nhớ {pin}
+TEXT tính năng QR Code và NFC
+TEXT giải thích cách gửi e-mail qua điện thoại
+TEXT viết email hỏi về {topic}
+TEXT {otp} được gọi là One-Time Code
+TEXT {user} có thể cài Wi-Fi không
+TEXT {user} muốn hỏi cách quản lý ví điện tử
+TEXT AnPay hoạt động ra sao
+TEXT {subject} của tôi ở Ngân Hàng
+TEXT Số Dư Tài Khoản Của Bạn Là Gì
+TEXT Giới Thiệu Về AnPay
+TEXT {otp} có phải mật khẩu không
+TEXT hướng dẫn bảo mật {token}
+TEXT giữ kín {password} và {pin}
+TEXT {user} cần quản lý Smart OTP
+TEXT {otp} có cần thay đổi định kỳ không
+TEXT {user} muốn biết cách xác thực 2FA
+TEXT 3G và 4G có dùng được không
+TEXT chức năng nạp 4G
+DATE [{shortmonth}] ra sao
+DATE [{shortmonth}]
+DATE [{shortmonth}] {subject} thế nào
+DATE {subject} [{shortmonth}]
+DATE {subject} kỳ [{date}] của {user}
+DATE {user} có {subject} [{date}]
+AMOUNT {account} của {user} {action} [{amount}] {unit}
+AMOUNT {account} của {user} còn [{amount}]
+AMOUNT {subject} của {user} là [{amount}]
+AMOUNT {user} có [{amount}] {unit} trong {account}
+AMOUNT {user} {action} [{attached}] có mất phí không
+AMOUNT [{attached}]
+AMOUNT {action} [{attached}]
+AMOUNT {user} {action} [{amount}] {unit} bằng {account}
+AMOUNT {subject} hiện có [{amount}] {unit}
+AMOUNT {action} [{amount}] thì có cần {otp} không
+AMOUNT {user} {action} [{amount}] {unit} thì còn bao nhiêu
+AMOUNT {otp} mất phí [{amount}] {unit} à
+AMOUNT {user} {action} [{amount}] được không
+
+@year=2023|2024|2017|2022|2021|2009|2025
+@ratio=60/20/20|70/20/10|80/10/10|45/35/20|30/50/20
+@product=mã vạch|mã quà tặng|mã QR|mã ưu đãi|mã giảm giá|mã khuyến mãi|mã thanh toán
+DATE {product} [{year}] có thay đổi không
+DATE {product} [{year}] còn hạn chứ
+DATE {product} năm [{year}]
+DATE {subject} tháng 6 [{year}]
+DATE {subject} [{year}] thế nào
+DATE [{year}] có ưu đãi gì
+TEXT phân bổ {ratio}
+TEXT {ratio} áp dụng thế nào
+TEXT {ratio}
+TEXT quy tắc {ratio} có tác dụng gì
+TEXT {topic} {ratio} là gì
+TEXT {product} là gì
+TEXT sao lại có {product}
+OTP {otp} là [{otpval}] nhé
+PIN {pin} [{pinval}] của tôi
+TOKEN khóa truy cập là [{keyval}]
+PHONE nhắn cho tôi qua [{tel}]
+
+AMOUNT {action} vào ví [{attached}] hôm nay
+AMOUNT {user} {action} [{attached}] nhé
+AMOUNT {action} từ ví [{amount}] {unit} được chứ
+AMOUNT {action} vào {account} [{amount}] {unit}
+AMOUNT {action} vào {account} [{attached}] có được không
+
+@where=tại quầy|tại trang đăng nhập|trên thiết bị mới|tại mục này|trong khung chat|ở màn hình này|tại đây|trong phần cài đặt|trên điện thoại|ở đâu|tại ngân hàng|trong ví
+TEXT nhập {password} của {user} {where}
+TEXT điền {otp} {where}
+TEXT yêu cầu {pin} của {user} {where}
+TEXT {user} có thể tạo {password} {where}
+TEXT {user} không nên cung cấp {password} {where}
+TEXT {password} không nên chia sẻ {where}
+TEXT {token} {where}
+TEXT {user} có thể thay đổi {account} {where}
+TEXT khôi phục {password} khi đổi điện thoại
+TEXT xác minh {phone} {where}
+
+TEXT {request} {subject} của {user} nhé
+TEXT {request} {account} của {user} với
+TEXT mở {subject} của {user} đi
+TEXT {subject} mới nhất của {user} là gì
+TEXT báo cáo {subject} của mình với nhé
+TEXT {user} muốn biết {subject} của {user} nha
+TEXT {subject} của {user} gần đây
+TEXT {subject} của {user} {where}
+TEXT gửi email cho {user} với
+TEXT {user} xem email của {user} {where}
+TEXT thay đổi {phone} của {user} thế nào
+
+@extra=bạn ơi|nhé bạn|bác ơi|có dài không|đúng không|ổn không|giúp mình|kiểm tra dùm|giờ sao|hay sao ấy|được chứ|giúp tôi|thì thế nào|nhé|xin hỗ trợ
+TEXT bearer token {question}
+TEXT ý nghĩa của bearer token
+TEXT {user} có cần bearer token không
+TEXT {password} là bảo mật tài khoản
+TEXT {password} là thông tin xác thực
+TEXT {password} là một bí mật
+TEXT {password} là thông tin nhạy cảm
+TEXT {otp} là mật khẩu dùng một lần
+TEXT {password} là gì vậy bạn
+TEXT {token} là gì thế
+PASSWORD {password} là [{passval}] {extra}
+PASSWORD {password} của {user} là [{passval}] {extra}
+PASSWORD {password} là [{passval}] {extra}
+PASSWORD {password} là [{passval}] {extra}
+PASSWORD {user} đặt {password} là [{passval}] {extra}
+TOKEN {token} của {user} là [{keyval}] {extra}
+TOKEN {token} là [{keyval}]
+
+EMAIL {user} dùng email [{mail}] {extra}
+EMAIL đăng ký [{mail}] {extra}
+EMAIL {request} [{mail}] {extra}
+EMAIL cho [{mail}] {extra}
+EMAIL đổi sang [{mail}] {extra}
+PIN {pin} hiện tại là [{pinval}]
+PIN {pin} đang sử dụng [{pinval}]
+PIN {pin} đang dùng [{pinval}] {extra}
+PIN {pin} cũ là [{pinval}] {extra}
+PIN {user} chọn {pin} [{pinval}] {extra}
+OTP {otp} vừa được cấp [{otpval}] {extra}
+OTP {otp} hôm nay là [{otpval}] {extra}
+
+@ask=là gì|là cái gì|là thế nào|là gì vậy|là sao|là gì nhỉ|là như thế nào|là loại nào
+TEXT {password} của {user} {ask}
+TEXT {token} của {user} {ask}
+TEXT {password} của {user} {ask}
+TEXT {pin} của {user} {ask}
+TEXT {otp} của {user} {ask}
+TEXT {password} {ask}
+TEXT {user} muốn biết {password} của {user} {ask}
+TEXT {user} có biết {token} {ask}

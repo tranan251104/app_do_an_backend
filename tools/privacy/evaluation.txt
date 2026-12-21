@@ -1,0 +1,79 @@
+# Independent synthetic evaluation only. Each bracket marks the expected span.
+PASSWORD Xin kiểm tra giùm, mật khẩu của tớ là [huongbuoisang]
+PASSWORD mật khẩu đăng nhập: [khoailang]
+PASSWORD MK của mình là [juniper42]
+PASSWORD password=[Faux_68x]
+PASSWORD Mình đã đặt mật khẩu là [hoami123] mà vẫn lỗi
+PASSWORD Mật mã mới là [ngoisao]
+OTP Hệ thống vừa báo mã OTP [681053] cho em
+OTP OTP mình nhận được là [993856]
+OTP ma xac thuc [493 768]
+OTP Smart OTP: [507198]
+OTP Nhờ xem hộ mã xác nhận [3 8 5 2 6 7]
+OTP OTP là [692850]
+PIN Quên rồi, PIN mới của mình là [2694]
+PIN pin vi: [8452]
+PIN Mã PIN đang dùng là [2019]
+PIN Đây là PIN [854009]
+PIN Mình vừa đổi mã PIN thành [1472]
+PIN PIN [6 3 0 8] đúng ko
+TOKEN access token: [onlyforsample]
+TOKEN API key của em là [EXAMPLE741qZ]
+TOKEN Bearer [arbitraryDemoKey]
+TOKEN Mình có JWT [eyJsample.zzz.notvalid]
+TOKEN refresh token=[hollow12345]
+TOKEN token là [fake-credential]
+PHONE Số di động đã dùng [0900000091]
+PHONE Liên lạc qua [+84 900 000 092]
+PHONE số điện thoại đăng ký [083 000 0093]
+PHONE SĐT cũ là [0960000094]
+PHONE Em nhận tin ở [093.000.0095]
+PHONE Gọi [091-000-0096] nhé
+EMAIL Nhờ gửi số liệu qua [ops.manual@example.org]
+EMAIL Đăng ký bằng [beta@sample.invalid] nhé
+EMAIL Email chính [case+alpha@example.net]
+EMAIL Hộp thư mới là [some77@example.com]
+EMAIL [gamma@work.invalid] của tôi
+EMAIL em dùng [sample_box@host.invalid] được chưa
+ACCOUNT_NUMBER Tra giúp số tài khoản [413311881022]
+ACCOUNT_NUMBER STK bên nhận [5123456798]
+ACCOUNT_NUMBER ví có mã [ANP000999821]
+ACCOUNT_NUMBER Số tài khoản liên kết là [613400762100]
+ACCOUNT_NUMBER số ví [7188240379] còn tiền ko
+ACCOUNT_NUMBER Tài khoản [527002469151] vừa chuyển gì
+PERSON Số dư tài khoản [Bùi Quang Thắng]
+PERSON Ví [Hồ Thanh Loan] còn mấy đồng
+PERSON Cho tôi xem ví [Nguyễn Thùy Dung]
+PERSON Tôi muốn xem tài khoản [trần hải linh]
+PERSON Kiểm tra giúp số dư của [Trương Ngọc Minh]
+PERSON Ví [Đặng Trọng Hiếu] hiện còn tiền không
+DATE Thống kê tháng [03/2024] cho tớ
+DATE Lấy sao kê của kỳ [10/2023] được chứ
+DATE Mình có giao dịch ngày [14/09/2024] ko
+DATE [T07] có những dịch vụ nào
+DATE Tháng [9/2022] chi hết bao nhiêu
+DATE Khoản này phát sinh từ năm [2020] hả
+AMOUNT Rút [174300] đồng có mất thêm phí?
+AMOUNT Tôi đã chi [8.500.000] VND cho việc học
+AMOUNT Tôi chuyển [248000] vào ví nhé
+AMOUNT Mình muốn nạp thêm [455.000đ]
+AMOUNT Để dành [97000] mỗi tuần được chứ
+AMOUNT Số dư khả dụng là [283000] đồng thì mua được gì
+TEXT OTP có bao nhiêu chữ số vậy bạn
+TEXT Mình cần đổi mật khẩu khi mất máy thì vào đâu
+TEXT Cách bảo vệ mã PIN cho an toàn là gì
+TEXT Token hết hạn rồi có phải đăng nhập lại không
+TEXT Cho mình hỏi đổi số điện thoại thì làm thế nào
+TEXT Có cách nào cập nhật email không
+TEXT Làm thế nào để xem số tài khoản trên điện thoại
+TEXT Tại sao cần mã xác thực hai bước
+TEXT Số tiền rút tối thiểu là bao nhiêu
+TEXT Tính giúp mình dòng tiền vào ra trong tháng qua
+TEXT tài khoản của mình còn dư bn
+TEXT Bạn giải thích mã OTP là gì giúp mình
+TEXT Mật khẩu cần ít nhất 10 ký tự đúng chứ
+TEXT Còn tháng 7 thì thế nào
+TEXT Tư vấn cách chia tiền tiết kiệm và chi tiêu
+TEXT Tôi có thể chuyển tiền cho người thân không
+TEXT Chỗ quản lý Smart OTP nằm ở đâu
+TEXT Xem lại giao dịch mới nhất của mình nhé

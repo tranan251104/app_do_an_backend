@@ -1,0 +1,332 @@
+# Synthetic Vietnamese token annotations. Each slot samples independently.
+@link=của
+@name=Trần Quỳnh Nga|An Lê|Nguyễn Việt Long|Mai Lan|Lý Bảo An|Đỗ Thị Huệ|Minh Phúc|Ngô Võ Quân|Phạm Hồng Hà|Dương Trúc|Lê Văn Khải|Vũ Mạnh Cường|Trần Duy|Hồ Quốc Hưng|Bùi Bích Ngọc|Lâm Hữu Nam|Đặng Anh Khoa|Mai Tú Anh|Hoàng Thùy Chi|Phan Thanh Vân|Cao Kim Anh|Nguyễn Đình Bình|Lê Hải Đăng|Trương Tiến Anh|Trần Bình|Phạm Minh Châu|Nguyễn Nhật Linh|Phan Mỹ Hạnh|Phùng Khánh Ly|Lưu Ngọc Trinh|Đoàn Hải Yến|Nguyễn Xuân Sơn|Nguyễn Hương Giang|Vũ Nam Anh|Võ Minh|Minh Trần|Đào An|Bình Trịnh|Tuấn Anh|Nguyễn Đức Thắng|Trịnh Thành Nhân|Vũ Quang Khôi|Hà Quang Dũng|Ngô Minh Hải|Trương Thị Mỹ Duyên|Đỗ Thị Ánh|Lê Thị Tuyết Mai|Quách Anh Tú|Lê Thị Thảo|Lê Văn Hiếu|Nguyễn Thanh Hà My|Ngô Thị Mai Phương|Phan Thị Thu Hương|Võ Thị Hồng Nhung|Nguyễn Phạm Ngọc Lan|Vũ Trần Xuân Mai|Trần Tuyết|Tạ Thị Tuyết|Trần Văn Hải|Bùi Việt Đức|Hà Kim Dung|Hạ Đan Vy|Quỳnh Trần|Vy Nguyễn|Lê Trung Kiệt|Hà Tuấn Kiệt|Lâm Anh Kiệt|Phạm Duy Anh
+@single=Nam|Minh|Quỳnh|Linh|Duy|Lan|Phúc|Tuấn|Tâm|Loan|Ngọc|Huy|Bình|An|Hà
+@subject=sao kê|số dư|tài khoản|giao dịch|tổng chi|thông tin|hồ sơ|tiền vào|lịch sử|báo cáo|dòng tiền|ví|thu nhập|mã ví|chi phí|email|thanh toán|điểm thưởng
+@owner=tôi|tớ|mình|em|anh|chúng tôi|chính tôi|bạn|người nhận|người gửi|người dùng|người khác|người thân|bạn tôi|chị tôi|chủ ví|khách hàng|cá nhân mình|gia đình|ba mẹ|Tôi|Mình|Em|Bạn|Tớ|Chúng Tôi|Anh|Chị|tui|app|ứng dụng|các bạn|nhóm|công ty|nhà nước|mọi người|tổ chức|đơn vị|khách|hệ thống|vợ tôi|họ|người bán|gia đình tôi|bạn ấy|bố mẹ|bên kia
+@field=ví|tài khoản|stk|số dư|người nhận|chủ thẻ|chủ ví
+@period=ngày hôm qua|tháng rồi|hôm nay|tuần này|thứ bảy|thứ hai|tháng sau|tháng này|tháng 8|tháng 3 năm 2025|năm nay|hôm kia|kỳ trước
+@tail=bao nhiêu vậy|đã chi mấy đồng|đang có gì|còn tiền chứ|nhận được chưa|giờ còn mấy đồng|hết tiền chưa|được không|thì sao|hiện đang còn bao nhiêu|hiện có mấy đồng|có thể nhận tiền không|hiện tại|còn bao nhiêu|rồi sao
+@item=ngân hàng|điện tử|tiết kiệm|cá nhân|chính|AnPay|trả sau|doanh nghiệp|liên kết|khả dụng|tạm giữ|đăng nhập|đã khóa|người nhận|đang dùng|người gửi|đồng sở hữu|ngân hàng số|miễn phí|quốc tế|mặc định|nội bộ
+@secretField=mật khẩu|mật mã|mk|password|passcode|mã mở khóa|mã pin|token|access token|secret key|khóa bí mật|mã bảo mật|mã đăng nhập|mã truy cập|pass|api key
+@codeField=otp|pin|mã xác nhận|mã xác thực|mã|smart otp|mã bảo mật|mã khóa|mã dùng một lần|mã giao dịch|mã đăng nhập
+@password=zz|foo|xyz|pwd|foofoo|kkk|zzz|sampleword|fakestring|fooBar|zqwFHS|aBcD|myExample|demovalue|testvalue|synth123|testCode99|xylophone|fakeabc|maugiadinH|duphong|senhong
+@code=3819|653920|48901|15510836|2001|312458
+@money=42000 đồng|890000 vnd|2400 đồng|23000 đ|20 nghìn|3 triệu|200 triệu|100000000 đồng
+@root=thẻ|hạn mức|ứng dụng|thông báo|dịch vụ|bảo mật|tiền|hóa đơn|lãi suất|liên kết|vốn|chuyển tiền|mã QR|tiện ích|khuyến mại|ưu đãi
+# Person spans, including names at the beginning and in mixed requests
+{field} {name}
+{field} {name} {tail}
+xem {field} {name} {period}
+kiểm tra {field} {name} {tail}
+báo cáo {subject} {link} {name}
+{subject} {link} {name} {tail}
+{subject} {link} {single} {tail}
+{subject} {link} {single}
+tên {link} {single} là ai
+gửi cho {single} bao nhiêu
+chuyển tới {name} hôm qua
+còn {subject} {link} {name} {period}
+{subject} {link} {name} và {name}
+{field} {name} và {field} {name}
+{field} {name} và {name} {tail}
+tôi là {name}
+tôi tên {intro}
+tên tôi là {intro} bạn ơi
+xin chào mình tên là {intro}
+bạn {name} đang làm gì
+{single} có còn tiền không
+{name} có tài khoản chưa
+{name} đã nhận tiền rồi à
+tra hộ anh {name} {period}
+cho chị {name} biết
+# Ordinary text and proper nouns that are not people
+{subject} {link} {owner} {tail}
+{subject} {link} {owner} {period}
+{field} {owner} {tail}
+{field} {item} {tail}
+{field} {item} {link} {owner}
+{field} {item} có cần trả tiền không
+{field} {item} có phí duy trì không
+tại sao {field} {item} không hoạt động
+lấy {subject} {link} {period}
+tóm tắt {subject} {period}
+{subject} {link} {field} {item}
+{root} {link} {owner}
+cách đổi {root} {link} {owner}
+nộp vào {field} {money} {period}
+số {field} {link} {owner} là gì
+{subject} {link} {root} có ý nghĩa gì
+{subject} {link} {subject}
+{subject} {tail}
+{field} an toàn hay không
+{field} cần có bao nhiêu
+{field} có số dư không
+chủ {field} tên gì
+tên trong ứng dụng xem ở đâu
+tên tôi là gì thế
+đổi tên chủ thẻ được không
+lịch sử đất nước Việt Nam
+ngân hàng Nhà Nước Việt Nam
+dịch vụ tại Hà Nội và thành phố Hồ Chí Minh
+tôi là người mới dùng AnPay
+mình muốn học quản lý tài chính
+{owner} chuyển cho {owner} {money}
+mình đã chi {money} {period}
+{owner} nạp vào ví thế nào
+làm sao để {root} trong ứng dụng
+{root} được quản lý như thế nào
+{root} ở phần Cá nhân và Lịch sử
+cảm ơn bạn rất nhiều
+{root} là gì nhỉ
+mở tài khoản ở đâu
+{subject} {link} người khác
+{field} trong ứng dụng AnPay
+# Secret values and discussion of security
+{secretField} là {password}
+{secretField} mới là {password} nhé
+{secretField} hiện tại là {password} nhờ kiểm tra
+{secretField} {link} {owner} là {password} giúp với
+đây là {secretField} {password}
+{secretField} {password} kiểm tra hộ mình
+{secretField} {link} {owner} {password}
+{codeField} {code}
+{codeField} là {code} nhé
+{codeField} {link} {owner} là {code}
+{codeField} mới nhận được {code} xem hộ
+tôi vừa nhập {codeField} {code}
+{code} là {codeField} đấy
+{secretField} là gì vậy
+{secretField} là thông tin bí mật
+{secretField} là thông tin cá nhân
+{secretField} là một biện pháp bảo mật
+{secretField} là yếu tố xác minh
+{secretField} {link} {owner} là gì
+{secretField} {link} {owner} bị lộ
+{secretField} mạnh cần dài bao nhiêu
+{secretField} có được chia sẻ không
+{secretField} phải bảo quản thế nào
+{secretField} 8 ký tự đủ chưa
+{secretField} nên đặt thế nào
+{secretField} có hết hạn không
+{secretField} hiện tại cần đổi không
+{secretField} mới dài bao nhiêu ký tự
+đổi {secretField} năm 2024 có mất phí không
+{codeField} 4 số có an toàn không
+{codeField} năm 2025 còn sử dụng được không
+quản lý {codeField} năm 2023
+{codeField} có phí {money} à
+{codeField} là gì nhỉ
+{codeField} là viết tắt của chữ gì
+{codeField} là một lớp bảo vệ
+{codeField} là biện pháp bảo vệ tài khoản
+{codeField} là phương thức bảo mật
+mã xác thực dùng ở đâu
+{secretField} dùng để xác thực
+hãy giữ kín {secretField} và {codeField}
+không cung cấp {secretField} cho ai
+đừng đưa {codeField} cho bất kỳ người nào
+nhập {codeField} trong ứng dụng
+{secretField} và {codeField} khác gì nhau
+{secretField} có thể khôi phục không
+cách xử lý khi quên {secretField}
+tôi muốn đổi {secretField}
+tại sao {secretField} hết hạn
+làm sao để kích hoạt {codeField}
+mã ưu đãi năm 2025 còn hạn không
+mã vạch 2024 có hết hạn chưa
+{subject} tháng 7 năm 2024
+{subject} tháng 5 2025
+vì sao mà {money} vẫn không đủ
+{owner} còn {money} năm 2025
+sao mà 2024 tôi chưa có tiền
+có đủ {money} để chuyển không
+
+@action=đăng ký|nạp|mở|bật|đổi|xác nhận|xem|soát|kiểm tra|ghi|báo|sao chép|đóng|truy vấn|sửa|cho biết|gửi|bảo vệ|thu hồi|hủy|nhận|chia|mua|tìm|thống kê|sử dụng|kiểm soát|tính|quản lý|phân tích|đọc|hỏi|chuyển|tổng hợp
+@word=nhé|với|ạ|đi|à|cơ|vậy|nhỉ|giúp|gấp|ngay|trước|anh|rồi|đây|luôn|nữa|chứ|nào|sao|lại|hả|dạ|ấy|hôm qua|bây giờ|cho mình|đi nha|đó|còn|bao nhiêu tiền|thôi|có được không
+@prefix=Xin|Cho|Bạn muốn|Mình muốn|Chỉ mình|Mình đang|Nếu|Chào|Sao|Có cần|Cách|Nên|Làm ơn|Thử|Có thể|Này|Nhờ|Tại sao|Khi nào|Muốn|Giúp|Liệu|Làm thế nào|Mình cần|Cần|Đề nghị|Hãy|Vui lòng|Tớ thích
+{prefix} {action} {root} {word}
+{prefix} {action} {subject} {period}
+{prefix} {action} {subject} {link} {owner}
+{action} {field} {item} {word}
+{action} {subject} {word}
+{action} {money} {word}
+{root} {action} {word}
+{root} và {root}
+{root} {word}
+{prefix} {word}
+{owner} muốn {action} {subject}
+{subject} {period} {word}
+{owner} tên nào
+{subject} {link} {owner} {word}
+{field} {name} có tiền chứ
+{subject} {link} {name} có bao tiền
+{field} {item} có bị trừ phí không
+{field} {item} có an toàn không
+{codeField} cũ thế nào
+{secretField} cũ được không
+đây là mã định danh
+{period} T9
+{action} 94000đ
+{action} 150000VND {word}
+{action} t4 năm 2024
+
+{owner} tên {intro} {word}
+tôi tên là {intro} xin chào
+{owner} tên {intro} {subject} {money}
+{owner} tên là gì nhỉ
+{owner} tên gì vậy
+{owner} tên nào trên ví
+{owner} tên trong hồ sơ là sao
+{subject} {link} Việt Nam
+{subject} {link} Hà Nội
+{subject} {link} ngân hàng
+{subject} {link} chủ tài khoản
+lưu ý khi {action} {root}
+{owner} nên {action} {subject}
+hướng dẫn {action} {subject}
+cách {action} {subject} {link} {owner}
+bạn {owner} hỏi {root}
+{secretField} {link} {owner} là {password}
+{secretField} {link} {owner} là {password} xin chào
+{secretField} là {password} {word}
+{secretField} {password}
+{secretField} {password} {word}
+{secretField} {link} {owner} là gì vậy
+{secretField} {link} {owner} là gì thế
+{secretField} làm sao để đổi
+{secretField} sao lại lỗi
+{secretField} nên dài mấy chữ số
+{secretField} cách sử dụng
+{codeField} là gì
+{codeField} có dùng được không
+{codeField} có hiệu lực bao lâu
+{codeField} gửi vào máy nào
+{codeField} nên làm gì
+{codeField} khác với {secretField} chỗ nào
+{subject} {link} {name} {word}
+{field} {name} đang hoạt động không
+{subject} {link} {name} còn bao nhiêu vậy
+
+@day=Thứ Hai|Thứ Ba|Thứ Sáu|Thứ Tư|Thứ Năm|Thứ Bảy|Chủ Nhật|Tháng Tư|Tháng Một|Hôm Nay|Tuần Trước|Tháng Trước
+{subject} {link} {day}
+{subject} {link} {day} {word}
+{subject} {link} {period} {word}
+{field} {name} có bao nhiêu
+{field} {name} có số dư không
+{subject} {link} {name} có bao nhiêu
+{subject} {link} {name}
+{field} {link} {name} {word}
+{field} {link} {name} {tail}
+{prefix} {owner} {action} {subject}
+giúp {owner} {action} {subject}
+{owner} muốn {owner} {action} {root}
+{owner} muốn mình {action} {subject}
+{owner} tên {intro} xin {action} {subject}
+{owner} tên {intro} {subject} {period}
+{owner} tên {intro} {money}
+{field} {item} có mất tiền không
+{subject} {link} {item}
+
+@time=hiện|đang|hiện nay|vừa|bây giờ|hiện giờ|giờ|liệu|còn|mới|đã|sắp
+{field} {name} {time} có {money}
+{subject} {link} {name} {time} có bao nhiêu
+{field} {name} {time} còn mấy đồng
+{field} {name} {time} có tiền không
+{field} {name} còn tiền không
+{field} {name} có bao nhiêu vậy
+{owner} đi du lịch {period}
+{prefix} tiết kiệm đi du lịch như thế nào
+{prefix} lập kế hoạch tiết kiệm đi du lịch {word}
+{subject} {link} {owner} {time} có còn không
+{field} {name} {time} có bao nhiêu
+{subject} {link} {name} giờ còn tiền không
+{subject} {link} {name} {word}
+
+{subject} {link} {name} đang có gì
+{field} {name} có còn tiền không
+{field} {name} đang có số dư mấy đồng
+{field} {name} {tail}
+{field} {name} {time} có bao nhiêu tiền
+
+@amount=75000|5100|600000|34000|215000|6000|3200000|10000000
+@payment=nạp|rút|trả|để dành|tiết kiệm|chi|vay|nợ|chuyển|lấy|có|còn|gửi|chuyển khoản|giữ|mua|bán|nhận|đầu tư|tốn
+@noise=alo|mlem|alooooo|whatever|confuse|please|okey|example|helloooo|abcdefg|không|khong|okay|whatever|chào|thua|người|ahaha|laptop|chuyen|sodu|anhyeu|baonhieu
+{noise}
+{noise} {word}
+{prefix} {payment} {amount} {word}
+{owner} {payment} {amount} {period}
+{payment} {amount} vào tài khoản
+{payment} {amount} từ {field}
+{owner} {payment} {amount} có được không
+{field} {owner} {payment} {amount} thì sao
+{period} {amount} có đủ tiêu không
+{subject} {amount} được không
+{secretField} {password}
+{secretField} {password} {word}
+{secretField} {password} nhờ xử lý
+{secretField} là gì nhỉ
+{secretField} làm thế nào để bảo vệ
+{secretField} nên làm gì khi quên
+{secretField} là gì
+{subject} {link} mình
+{field} {link} mình {tail}
+{subject} {link} mình {word}
+
+@version=2020|2028|1998|2024|2022|2025|2030
+{root} {version} {word}
+{subject} {version} {word}
+{root} {version} có hiệu lực không
+{root} {version} có thể sử dụng chưa
+{codeField} {version}
+mã QR {version} còn dùng được chứ
+quét mã QR {version} {word}
+{secretField} {password}
+{secretField} {password}
+đặt {secretField} {password} {word}
+{secretField} mới {password}
+{secretField} {link} {owner} {password} {word}
+
+{secretField} {link} {owner} là {password}
+{secretField} {link} {owner} là {password} {word}
+{secretField} {link} {owner} là gì
+{subject} {link} {owner} {time} {tail}
+{field} {link} {owner} {tail}
+{noise}
+{noise}
+{noise}
+{noise} {noise}
+{owner} tên là gì
+{owner} {subject} {link} {owner} {tail}
+
+# Additional contexts for support and planning
+@device=máy|máy tính|điện thoại cũ|thiết bị|máy mới|điện thoại|thiết bị mới|sim|thẻ|điện thoại mới
+@event=khi mất|sau khi đổi|khi đổi|khi bị hỏng|mà quên|lúc đổi|khi thay|khi quên|trên|khi không có
+@help=thì làm thế nào|làm sao đây|phải làm gì|thì vào mục nào|làm như thế nào|phải vào phần nào|tìm ở đâu|làm sao để đăng nhập
+@guide=Tư vấn|Tư vấn cách|Tư vấn giúp|Lập kế hoạch|Cho ý kiến|Giải đáp|Tư vấn cho tôi|Tư vấn việc|Tôi cần tư vấn|Tôi muốn tư vấn
+{guide} {action} {subject}
+{guide} {root} cho {owner}
+{guide} phân bổ {money}
+{guide} tiết kiệm {period}
+{guide} chia tiền {period}
+{guide} sử dụng {field} {item}
+{guide} {action} {root} {word}
+{guide} về {subject} {link} {owner}
+đổi {secretField} {event} {device} {help}
+{owner} cần đổi {secretField} {event} {device} {help}
+quên {secretField} {event} {device} {help}
+khôi phục {secretField} {event} {device}
+{event} {device} {help}
+{secretField} {event} {device} {help}
+{owner} {action} {secretField} {event} {device}
+{owner} cần {action} {root} {help}
+
+{owner} cần hỗ trợ {action} {field}
+liên hệ hỗ trợ {period}
+{action} {subject} để được hỗ trợ
+{action} {root} để được hỗ trợ
+hãy gửi {subject} {link} {owner} để được hỗ trợ
+cần hỗ trợ {root}
+{subject} {link} {owner} {time} còn {amount}
+{field} {link} {owner} còn {amount}
+{field} {owner} còn {amount}
