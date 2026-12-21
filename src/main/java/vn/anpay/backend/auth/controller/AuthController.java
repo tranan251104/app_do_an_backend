@@ -64,6 +64,11 @@ import vn.anpay.backend.common.security.SecurityUtil;
         return ApiResponse.ok(service.refresh(r));
 
     }
+    @PostMapping("/phone/forgot-password/firebase/verify")
+    ApiResponse<java.util.Map<String, String>> verifyFirebaseRecovery(@Valid @RequestBody FirebaseRecoveryRequest r) {
+        return ApiResponse.ok(java.util.Map.of("resetToken", service.verifyFirebaseRecovery(r)));
+    }
+
     @PostMapping("/phone/forgot-password/request")
     ApiResponse<java.util.Map<String, String>> forgotPhoneRequest(@Valid @RequestBody PhoneOtpSendRequest r) {
         return ApiResponse.ok(service.forgotPhoneRequest(r.phoneNumber(), r.fcmToken()));

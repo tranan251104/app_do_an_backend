@@ -34,6 +34,7 @@ import java.util.*;
 public class AuthService {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final String DEMO_RESET = "DEMO_PASSWORD_RESET";
+    private static final String FIREBASE_RESET_PREFIX = "firebase:";
     private static final String DEMO_SUBJECT_PREFIX = "demo:";
     private final boolean demoPhoneResetEnabled;
     private final boolean demoResetViaFcm;
@@ -83,61 +84,40 @@ public class AuthService {
     }
     @Transactional
     public AuthResponse register(RegisterRequest r) {
-        String email=norm(r.email());
-        if(email!=null)email=email.toLowerCase(Locale.ROOT);
-        String requestedPhone=phoneNumbers.normalizeOptional(r.phone());
-        String firebaseIdToken=norm(r.firebaseIdToken());
-        if (email != null && (requestedPhone != null || firebaseIdToken != null)) {
-            throw new BusinessException("MULTIPLE_CONTACTS_NOT_ALLOWED",
-                    "Chỉ đăng ký bằng email hoặc số điện thoại.", HttpStatus.BAD_REQUEST);
-        }
-        FirebasePhoneIdentity phoneIdentity=null;
-        String phone=null;
-
-        if(firebaseIdToken!=null) {
-            phoneIdentity=firebaseTokens.verify(firebaseIdToken);
-            phone=phoneNumbers.normalize(phoneIdentity.phoneNumber());
-            if(requestedPhone!=null&&!requestedPhone.equals(phone)) {
-                throw new BusinessException(
-                        "PHONE_TOKEN_MISMATCH",
-                        "Số điện thoại không khớp với phiên xác minh Firebase",
-                        HttpStatus.BAD_REQUEST
-                );
+        String requestedPhone = phoneNumbers.normalizeOptional(r.phone());
+        String firebaseIdToken = norm(r.firebaseIdToken());
+        if (norm(r.email()) != null) {
+            if (requestedPhone != null || firebaseIdToken != null) {
+                throw new BusinessException("MULTIPLE_CONTACTS_NOT_ALLOWED",
+                        "Chỉ đăng ký bằng email hoặc số điện thoại.", HttpStatus.BAD_REQUEST);
             }
-        } else if(requestedPhone!=null) {
-            throw new BusinessException(
-                    "PHONE_VERIFICATION_REQUIRED",
-                    "Cần xác minh OTP trước khi đăng ký bằng số điện thoại",
-                    HttpStatus.BAD_REQUEST
-            );
+            throw new BusinessException("EMAIL_OTP_REQUIRED",
+                    "Vui lòng xác minh OTP qua email để đăng ký.", HttpStatus.BAD_REQUEST);
+        }
+        if (firebaseIdToken == null) {
+            throw new BusinessException("PHONE_VERIFICATION_REQUIRED",
+                    "Cần xác minh OTP trước khi đăng ký bằng số điện thoại", HttpStatus.BAD_REQUEST);
         }
 
-        if(email==null&&phone==null) throw new BusinessException("CONTACT_REQUIRED","Cần email hoặc số điện thoại",HttpStatus.BAD_REQUEST);
-        if(email!=null&&users.existsByEmailIgnoreCase(email)) {
-            throw new BusinessException(
-                    "ACCOUNT_EXISTS",
-                    "Email đã được đăng ký trước đó. Vui lòng sử dụng email khác",
-                    HttpStatus.CONFLICT
-            );
+        FirebasePhoneIdentity phoneIdentity = firebaseTokens.verify(firebaseIdToken);
+        String phone = phoneNumbers.normalize(phoneIdentity.phoneNumber());
+        if (requestedPhone != null && !requestedPhone.equals(phone)) {
+            throw new BusinessException("PHONE_TOKEN_MISMATCH",
+                    "Số điện thoại không khớp với phiên xác minh Firebase", HttpStatus.BAD_REQUEST);
         }
-        if((phone!=null&&users.existsByPhoneNormalized(phone))
-                || (phoneIdentity!=null&&users.findByFirebasePhoneUid(phoneIdentity.uid()).isPresent())) {
-            throw new BusinessException(
-                    "ACCOUNT_EXISTS",
+        if (users.existsByPhoneNormalized(phone) || users.findByFirebasePhoneUid(phoneIdentity.uid()).isPresent()) {
+            throw new BusinessException("ACCOUNT_EXISTS",
                     "Số điện thoại đã được đăng ký trước đó. Vui lòng sử dụng số điện thoại khác",
-                    HttpStatus.CONFLICT
-            );
+                    HttpStatus.CONFLICT);
         }
 
-        var u=new User(UUID.randomUUID(),email,phone,passwords.encode(r.password()),r.fullName().trim());
-        if(phoneIdentity!=null) {
-            Instant verifiedAt=Instant.now();
-            u.firebasePhoneUid=phoneIdentity.uid();
-            u.phoneVerified=true;
-            u.phoneVerifiedAt=verifiedAt;
-            u.updatedAt=verifiedAt;
-        }
-        u=users.save(u);
+        var u = new User(UUID.randomUUID(), null, phone, passwords.encode(r.password()), r.fullName().trim());
+        Instant verifiedAt = Instant.now();
+        u.firebasePhoneUid = phoneIdentity.uid();
+        u.phoneVerified = true;
+        u.phoneVerifiedAt = verifiedAt;
+        u.updatedAt = verifiedAt;
+        u = users.save(u);
         // Wallet creation is intentionally deferred until the onboarding step.
         // The short-lived access token returned here authorizes the user to claim
         // a beautiful account number or ask the backend for a random one.
@@ -263,8 +243,50 @@ public class AuthService {
                 .filter(challenge -> challenge.consumedAt == null)
                 .orElseThrow(AuthService::invalidRecoveryOtp);
         otp.verifyLocked(ch, purpose, u.id, r.otp());
+        return issueResetToken(demo ? DEMO_SUBJECT_PREFIX + u.id : u.id.toString());
+    }
+
+    public String verifyFirebaseRecovery(FirebaseRecoveryRequest request) {
+        String phone = phoneNumbers.normalize(request.phoneNumber());
+        var identity = firebaseTokens.verify(request.firebaseIdToken());
+        if (!phone.equals(phoneNumbers.normalize(identity.phoneNumber()))
+                || identity.authenticatedAt().isBefore(Instant.now().minusSeconds(300))) {
+            throw invalidFirebaseRecovery();
+        }
+        var user = users.findByPhoneNormalized(phone).orElseThrow(AuthService::invalidFirebaseRecovery);
+        if (!firebaseRecoveryAllowed(user) || !identity.uid().equals(user.firebasePhoneUid)
+                || !phone.equals(user.phoneNormalized)
+                || !identity.authenticatedAt().isAfter(user.phoneVerifiedAt)) {
+            throw invalidFirebaseRecovery();
+        }
+        // Refreshing an ID token preserves auth_time. Accept each phone sign-in only once.
+        String proofKey = "pwdreset-proof:" + hash(identity.uid() + ":" + identity.authenticatedAt().getEpochSecond());
+        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(proofKey, "1", Duration.ofMinutes(10)))) {
+            throw invalidFirebaseRecovery();
+        }
+        return issueResetToken(firebaseResetSubject(user));
+    }
+
+    private static boolean firebaseRecoveryAllowed(User user) {
+        return "ACTIVE".equals(user.status) && user.phoneVerified && user.phoneVerifiedAt != null
+                && user.firebasePhoneUid != null && user.phoneNormalized != null
+                && (user.email == null || user.email.isBlank());
+    }
+
+    private String firebaseResetSubject(User user) {
+        // A password or phone binding change invalidates outstanding recovery grants.
+        return FIREBASE_RESET_PREFIX + user.id + ":" + hash(user.firebasePhoneUid + ":" + user.phoneNormalized
+                + ":" + user.phoneVerifiedAt + ":" + user.passwordHash);
+    }
+
+    private static BusinessException invalidFirebaseRecovery() {
+        return new BusinessException("FIREBASE_RECOVERY_INVALID",
+                "Không thể xác minh tài khoản bằng SMS. Hãy kiểm tra phương thức đăng ký hoặc xác minh lại.",
+                HttpStatus.BAD_REQUEST);
+    }
+
+    private String issueResetToken(String subject) {
         String reset = randomToken();
-        String subject = demo ? DEMO_SUBJECT_PREFIX + u.id : u.id.toString();
         redis.opsForValue().set("pwdreset:" + hash(reset), subject, Duration.ofMinutes(10));
         return reset;
     }
@@ -282,9 +304,14 @@ public class AuthService {
         String subject = redis.opsForValue().getAndDelete("pwdreset:" + hash(r.resetToken()));
         if (subject == null) throw invalidResetToken();
         boolean demo = subject.startsWith(DEMO_SUBJECT_PREFIX);
+        boolean firebase = subject.startsWith(FIREBASE_RESET_PREFIX);
         String uid = demo ? subject.substring(DEMO_SUBJECT_PREFIX.length()) : subject;
+        if (firebase) uid = subject.substring(FIREBASE_RESET_PREFIX.length()).split(":", 2)[0];
         var u = users.lockById(UUID.fromString(uid)).orElseThrow(AuthService::invalidResetToken);
         if (demo && !demoResetAllowed(u)) throw invalidResetToken();
+        if (firebase && (!firebaseRecoveryAllowed(u) || !firebaseResetSubject(u).equals(subject))) {
+            throw invalidResetToken();
+        }
         u.passwordHash=passwords.encode(r.newPassword());
         u.updatedAt=Instant.now();
         clearSession(u, u.activeSessionId);
