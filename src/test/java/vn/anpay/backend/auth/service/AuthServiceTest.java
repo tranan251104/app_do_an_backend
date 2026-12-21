@@ -402,6 +402,18 @@ class AuthServiceTest {
     }
 
     @Test
+    void rejectsEmailWithAnyPhoneRegistrationInput() {
+        for (var request : java.util.List.of(
+                new RegisterRequest("An", "an@example.com", "0912345678", "Password123!", null),
+                new RegisterRequest("An", "an@example.com", null, "Password123!", "firebase-token"),
+                new RegisterRequest("An", "an@example.com", "0912345678", "Password123!", "firebase-token"))) {
+            var error = assertThrows(BusinessException.class, () -> service.register(request));
+            assertEquals("MULTIPLE_CONTACTS_NOT_ALLOWED", error.code());
+        }
+        verifyNoInteractions(firebaseTokens, users);
+    }
+
+    @Test
     void rejectsPhoneRegistrationWithoutFirebaseToken() {
         BusinessException exception = assertThrows(BusinessException.class, () -> service.register(
                 new RegisterRequest("Nguyen Van A", null, "0912345678", "Password123!", null)
