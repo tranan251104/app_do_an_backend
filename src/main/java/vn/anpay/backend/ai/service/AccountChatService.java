@@ -14,6 +14,7 @@ import java.text.NumberFormat;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -39,10 +40,22 @@ class AccountChatService {
         this.banks = banks;
     }
 
+    Optional<String> fullName(UUID userId) {
+        return users.fullName(userId);
+    }
+
+    Optional<Long> availableBalance(UUID userId) {
+        return wallets.findByUserId(userId).map(w -> w.availableBalance);
+    }
+
+    static String balanceReply(Optional<Long> balance) {
+        return balance.map(value -> "Số dư khả dụng của ví đang đăng nhập là " + money(value) + ".")
+                .orElse(NO_WALLET);
+    }
+
     String reply(UUID userId, ChatDecision.Intent intent) {
         return switch (intent) {
-            case BALANCE -> wallet(userId, w -> "Số dư khả dụng của ví đang đăng nhập là "
-                    + money(w.availableBalance) + ".");
+            case BALANCE -> balanceReply(availableBalance(userId));
             case WALLET_CODE -> wallet(userId, w -> "Số tài khoản AnPay của bạn là " + w.walletCode + ".");
             case WALLET_STATUS -> wallet(userId, w -> "Ví của bạn " + status(w.status) + ".");
             case HELD_BALANCE -> wallet(userId, w -> "Số tiền tạm giữ trong ví là " + money(w.heldBalance) + ".");

@@ -6,7 +6,6 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
-import java.util.regex.Pattern;
 
 /** The provider can select a read-only operation, never an account ID, query or financial result. */
 record ChatDecision(Intent intent, String period, View view, String answer) implements OpenAiClient.Turn {
@@ -28,9 +27,21 @@ record ChatDecision(Intent intent, String period, View view, String answer) impl
             };
         }
     }
-    private static final String MONTH_OPTIONS =
-            "CURRENT|PREVIOUS|INVALID|MULTIPLE|((19[0-9]{2}|20[0-9]{2}|LAST_YEAR)-)?(0[1-9]|1[0-2])";
-    static final Pattern MONTH = Pattern.compile("^(" + MONTH_OPTIONS + ")$");
+    static boolean validMonth(String value) {
+        if (List.of("CURRENT", "PREVIOUS", "INVALID", "MULTIPLE").contains(value)) return true;
+        String month = value;
+        if (value.startsWith("LAST_YEAR-")) month = value.substring(10);
+        else if (value.length() == 7 && value.charAt(4) == '-') {
+            String year = value.substring(0, 4);
+            if (!digits(year) || Integer.parseInt(year) < 1900 || Integer.parseInt(year) > 2099) return false;
+            month = value.substring(5);
+        }
+        return month.length() == 2 && digits(month) && Integer.parseInt(month) >= 1 && Integer.parseInt(month) <= 12;
+    }
+
+    private static boolean digits(String value) {
+        return value.chars().allMatch(c -> c >= '0' && c <= '9');
+    }
     // LOOKUP is represented by native function calls only, never by an assistant message.
     private static final List<Intent> MESSAGES = List.of(Intent.GENERAL, Intent.CLARIFY, Intent.REFUSE);
     enum View { DEFAULT, TOTALS, DETAILS }
@@ -41,7 +52,8 @@ record ChatDecision(Intent intent, String period, View view, String answer) impl
         schema.put("type", "object").put("additionalProperties", false);
         var fields = schema.putObject("properties");
         choices(fields, "intent", MESSAGES.toArray(Intent[]::new));
-        fields.putObject("period").put("type", "string").put("pattern", "^(UNSPECIFIED|" + MONTH_OPTIONS + ")$");
+        fields.putObject("period").put("type", "string").put("description",
+                "UNSPECIFIED, hoặc kỳ báo cáo khi hỏi lại về chủ đề.");
         choices(fields, "view", View.DEFAULT);
         fields.putObject("answer").put("type", "string");
         schema.putArray("required").add("intent").add("period").add("view").add("answer");
@@ -69,7 +81,7 @@ record ChatDecision(Intent intent, String period, View view, String answer) impl
         var view = View.valueOf(field(node, "view"));
         String answer = field(node, "answer");
         if (!MESSAGES.contains(intent) || view != View.DEFAULT) throw new IllegalArgumentException();
-        if (!period.equals("UNSPECIFIED") && (intent != Intent.CLARIFY || !MONTH.matcher(period).matches())) {
+        if (!period.equals("UNSPECIFIED") && (intent != Intent.CLARIFY || !validMonth(period))) {
             throw new IllegalArgumentException();
         }
         if (intent.hasAnswer()) {

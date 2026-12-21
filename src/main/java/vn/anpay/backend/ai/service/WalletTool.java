@@ -14,8 +14,11 @@ enum WalletTool {
             BALANCE, HELD_BALANCE, WALLET_CODE, WALLET_STATUS, WALLET_OVERVIEW),
     getTransactions("Một giao dịch mới nhất hoặc tối đa năm giao dịch gần đây.",
             LAST_TRANSACTION, RECENT_TRANSACTIONS),
-    getCashFlow("Thu, chi hoặc cả hai trong một tháng. DETAILS gồm nhóm giao dịch theo số tiền và tỷ trọng.",
+    getCashFlow("INCOME là tiền vào, SPENDING là tiền ra, CASH_FLOW gồm cả hai trong tháng. DETAILS gồm nhóm giao dịch theo số tiền và tỷ trọng.",
             INCOME, SPENDING, CASH_FLOW),
+    getFinancialAdvice("Chỉ khi cần tư vấn dựa trên số liệu cá nhân. BALANCE lấy số dư khả dụng với period UNSPECIFIED. "
+            + "INCOME, SPENDING hoặc CASH_FLOW lấy tổng theo tháng. Mỗi lệnh chỉ lấy một mục.",
+            BALANCE, INCOME, SPENDING, CASH_FLOW),
     getUsedServices("Tiện ích có giao dịch thành công trong tháng.", SERVICES),
     getUsedPromotions("Ưu đãi đã dùng trong tháng.", PROMOTIONS),
     getMyProfile("Chỉ chọn trường người dùng yêu cầu. PROFILE chỉ khi hỏi toàn bộ hồ sơ.",
@@ -30,8 +33,12 @@ enum WalletTool {
         this.operations = List.of(operations);
     }
 
-    private boolean monthly() {
-        return operations.getFirst().monthly();
+    private boolean needsPeriod() {
+        return operations.stream().anyMatch(ChatDecision.Intent::monthly);
+    }
+
+    private boolean needsView() {
+        return this != getFinancialAdvice && needsPeriod();
     }
 
     static void configure(ArrayNode tools) {
@@ -46,33 +53,46 @@ enum WalletTool {
                 ChatDecision.choices(fields, "field", tool.operations.toArray(ChatDecision.Intent[]::new));
                 required.add("field");
             }
-            if (tool.monthly()) {
-                fields.putObject("period").put("type", "string").put("pattern", ChatDecision.MONTH.pattern());
+            if (tool.needsPeriod()) {
+                fields.putObject("period").put("type", "string").put("description",
+                        "CURRENT, PREVIOUS, MM, YYYY-MM, LAST_YEAR-MM, INVALID, MULTIPLE. BALANCE dùng UNSPECIFIED.");
+                required.add("period");
+            }
+            if (tool.needsView()) {
                 ChatDecision.choices(fields, "view", ChatDecision.View.values());
-                required.add("period").add("view");
+                required.add("view");
             }
         }
     }
 
-    record Call(String id, ChatDecision request) {}
+    record Call(String id, ChatDecision request, boolean advice) {
+        Call(String id, ChatDecision request) {
+            this(id, request, false);
+        }
+    }
 
     static Call parse(ObjectMapper mapper, JsonNode item) {
         String id = ChatDecision.field(item, "call_id");
-        if (!id.matches("[A-Za-z0-9_-]{1,128}")) throw new IllegalArgumentException();
+        if (id.isEmpty() || id.length() > 128 || !id.chars().allMatch(c ->
+                c == '-' || c == '_' || c < 128 && Character.isLetterOrDigit(c))) throw new IllegalArgumentException();
         var tool = valueOf(ChatDecision.field(item, "name"));
         var args = ChatDecision.readObject(mapper, ChatDecision.field(item, "arguments"));
-        int expected = (tool.operations.size() > 1 ? 1 : 0) + (tool.monthly() ? 2 : 0);
+        boolean advice = tool == getFinancialAdvice;
+        int expected = (tool.operations.size() > 1 ? 1 : 0) + (tool.needsPeriod() ? 1 : 0) + (tool.needsView() ? 1 : 0);
         if (args.size() != expected) throw new IllegalArgumentException();
         var intent = tool.operations.size() == 1 ? tool.operations.getFirst()
                 : ChatDecision.Intent.valueOf(ChatDecision.field(args, "field"));
         if (!tool.operations.contains(intent)) throw new IllegalArgumentException();
         String period = "UNSPECIFIED";
         var view = ChatDecision.View.DEFAULT;
-        if (tool.monthly()) {
+        if (tool.needsPeriod()) {
             period = ChatDecision.field(args, "period");
-            if (!ChatDecision.MONTH.matcher(period).matches()) throw new IllegalArgumentException();
-            view = ChatDecision.View.valueOf(ChatDecision.field(args, "view"));
+            if (intent.monthly() ? !ChatDecision.validMonth(period) : !"UNSPECIFIED".equals(period)) {
+                throw new IllegalArgumentException();
+            }
+            if (tool.needsView()) view = ChatDecision.View.valueOf(ChatDecision.field(args, "view"));
+            else if (intent.monthly()) view = ChatDecision.View.TOTALS;
         }
-        return new Call(id, new ChatDecision(intent, period, view, ""));
+        return new Call(id, new ChatDecision(intent, period, view, ""), advice);
     }
 }
