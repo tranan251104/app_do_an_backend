@@ -78,6 +78,7 @@ public class DemoPhoneOtpAuthService {
         requirePhoneAvailable(phone);
         requireAutoRegister();
         String registrationName = requireRegistrationDetails(request);
+        PasswordPolicy.validate(request.password());
 
         // Validate registration details before consuming the single-use OTP so the
         // client can correct a missing name/password and retry the same challenge.

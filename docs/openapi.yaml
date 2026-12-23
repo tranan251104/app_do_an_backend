@@ -129,9 +129,9 @@ paths:
                 password:
                   type: string
                   minLength: 8
-                  maxLength: 128
+                  maxLength: 72
                   format: password
-                  description: Password for the new account.
+                  description: Requires uppercase, lowercase, digit and punctuation or symbol. Maximum 72 UTF-8 bytes.
             examples:
               registerByOtp:
                 value:
@@ -201,9 +201,9 @@ paths:
                 password:
                   type: string
                   minLength: 8
-                  maxLength: 128
+                  maxLength: 72
                   format: password
-                  description: Required with fullName when the phone has no account.
+                  description: Required with fullName. Requires uppercase, lowercase, digit and punctuation or symbol. Maximum 72 UTF-8 bytes.
             examples:
               registerByOtp:
                 summary: Verify OTP and register a new phone account

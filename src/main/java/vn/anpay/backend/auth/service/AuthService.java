@@ -174,7 +174,7 @@ public class AuthService {
     public Map<String, String> forgotRequest(ForgotPasswordRequest r) {
         var u = findIdentifier(r.identifier()).orElse(null);
         if (u == null) return null;
-        if (norm(u.email) == null) return requestDemoReset(u, null);
+        if (norm(u.email) == null) return null;
         var issued=otp.issue(u.id,"PASSWORD_RESET",u.id);
         otpDelivery.stage(issued.challenge().id,issued.plaintextCode());
         try {
@@ -215,7 +215,9 @@ public class AuthService {
 
     @Transactional
     public void forgotReset(ForgotPasswordResetRequest r) {
-        String subject = redis.opsForValue().getAndDelete("pwdreset:" + hash(r.resetToken()));
+        PasswordPolicy.validate(r.newPassword());
+        String key = "pwdreset:" + hash(r.resetToken());
+        String subject = redis.opsForValue().get(key);
         if (subject == null) throw invalidResetToken();
         boolean demo = subject.startsWith(DEMO_SUBJECT_PREFIX);
         String uid = demo ? subject.substring(DEMO_SUBJECT_PREFIX.length()) : subject;
@@ -227,6 +229,9 @@ public class AuthService {
         }
         var u = users.lockById(userId).orElseThrow(AuthService::invalidResetToken);
         if (demo && !demoResetAllowed(u)) throw invalidResetToken();
+        requireDifferentPassword(u, r.newPassword());
+        // Leave the grant usable on a policy error, but consume it atomically before writing.
+        if (!subject.equals(redis.opsForValue().getAndDelete(key))) throw invalidResetToken();
         u.passwordHash=passwords.encode(r.newPassword());
         u.updatedAt=Instant.now();
         clearSession(u, u.activeSessionId);
@@ -235,12 +240,21 @@ public class AuthService {
     }
     @Transactional
     public void changePassword(UUID uid,ChangePasswordRequest r) {
-        var u=users.findById(uid).orElseThrow();
+        PasswordPolicy.validate(r.newPassword());
+        var u = users.lockById(uid).orElseThrow();
         if(!passwords.matches(r.currentPassword(),u.passwordHash))throw new BusinessException("INVALID_CREDENTIALS","Mật khẩu hiện tại không đúng",HttpStatus.BAD_REQUEST);
-        u.passwordHash=passwords.encode(r.newPassword());
-        u.updatedAt=Instant.now();
-
+        requireDifferentPassword(u, r.newPassword());
+        u.passwordHash = passwords.encode(r.newPassword());
+        u.updatedAt = Instant.now();
     }
+
+    private void requireDifferentPassword(User user, String newPassword) {
+        if (passwords.matches(newPassword, user.passwordHash)) {
+            throw new BusinessException("PASSWORD_REUSED",
+                    "Mật khẩu mới phải khác mật khẩu hiện tại.", HttpStatus.BAD_REQUEST);
+        }
+    }
+
     private Optional<User> findIdentifier(String value) {
         String id=value.trim();
         return id.contains("@")?users.findByEmailIgnoreCase(id.toLowerCase(Locale.ROOT)):users.findByPhoneNormalized(phoneNumbers.normalize(id));

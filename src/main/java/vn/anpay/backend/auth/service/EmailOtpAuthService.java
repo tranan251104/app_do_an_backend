@@ -71,6 +71,7 @@ public class EmailOtpAuthService {
         String email = normalize(request.email());
         requireEmailAvailable(email);
         String registrationName = requireRegistrationDetails(request);
+        PasswordPolicy.validate(request.password());
 
         // Validate registration fields before consuming the single-use challenge.
         challenges.verify(request.challengeId(), email, request.otp());

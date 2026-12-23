@@ -67,6 +67,15 @@ class DemoPhoneOtpAuthServiceTest {
     }
 
     @Test
+    void weakPasswordDoesNotConsumeRegistrationOtp() {
+        var request = new PhoneOtpVerifyRequest(UUID.randomUUID(), "0912345678", "123456",
+                "device", "Test", "abcdef12");
+        assertEquals("WEAK_PASSWORD", assertThrows(BusinessException.class,
+                () -> service.verify(request)).code());
+        verifyNoInteractions(challenges, passwords, auth);
+    }
+
+    @Test
     void successfulOtpCanAutoRegisterWithTheSubmittedNameAndPassword() {
         UUID challengeId = UUID.randomUUID();
         var registration = challenge();

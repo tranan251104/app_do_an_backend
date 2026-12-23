@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
 import vn.anpay.backend.auth.controller.AuthController;
 import vn.anpay.backend.auth.dto.ForgotPasswordRequest;
+import vn.anpay.backend.auth.dto.ChangePasswordRequest;
 import vn.anpay.backend.auth.dto.ForgotPasswordResetRequest;
 import vn.anpay.backend.auth.dto.ForgotPasswordVerifyRequest;
 import vn.anpay.backend.auth.dto.LoginRequest;
@@ -153,23 +154,19 @@ class AuthServiceTest {
         when(redis.opsForValue()).thenReturn(resetTokens);
         String token = service.forgotVerify(new ForgotPasswordVerifyRequest(user.phone, "012345"));
         verify(otp).verifyLocked(challenge, "DEMO_PASSWORD_RESET", user.id, "012345");
+        when(resetTokens.get(anyString())).thenReturn("demo:" + user.id);
         when(resetTokens.getAndDelete(anyString())).thenReturn("demo:" + user.id);
         service.forgotReset(new ForgotPasswordResetRequest(token, "NewPassword123!"));
         verify(passwords).encode("NewPassword123!");
     }
 
     @Test
-    void olderFlutterWithoutTokenCanOnlyPushToAnEnabledInstallation() {
-        var user = configureFcmRecovery();
-        var device = new PushDevice(user.id, "active-token", "ANDROID", "flutter-app");
-        when(pushDevices.findFirstByUserIdAndEnabledTrueOrderByLastSeenAtDesc(user.id))
-                .thenReturn(Optional.of(device));
-        when(otp.issue(user.id, "DEMO_PASSWORD_RESET", user.id))
-                .thenReturn(new OtpService.Issued(new OtpChallenge(), "102345"));
-        var result = service.forgotRequest(new ForgotPasswordRequest(user.phone));
-        assertEquals(java.util.Map.of("delivery", "FCM"), result);
-        verify(fcm).send(eq(device.fcmToken), anyString(), contains("102345"), anyMap());
-        verifyNoInteractions(otpDelivery, outbox);
+    void emailForgotRequestDoesNotFallBackToPhoneRecovery() {
+        var user = new User(UUID.randomUUID(), null, "+84912345678", "hash", "Demo");
+        when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
+        service = authService(demoEnvironment(), otp);
+        assertNull(service.forgotRequest(new ForgotPasswordRequest(user.phone)));
+        verifyNoInteractions(otpRepo, otp, fcm, otpDelivery, outbox);
     }
 
     @ParameterizedTest
@@ -208,7 +205,7 @@ class AuthServiceTest {
     }
 
     @Test
-    void newPhoneApiAndExistingFlutterRequestReturnTheSameShapeForLegacyDemoRegistrations() throws Exception {
+    void phoneApiAloneIssuesDemoResetForLegacyRegistrations() throws Exception {
         var user = new User(UUID.randomUUID(), null, "+84912345678", "hash", "Demo");
         demoRegistration(user).userId = null;
         when(users.findByPhoneNormalized(user.phone)).thenReturn(Optional.of(user));
@@ -225,8 +222,8 @@ class AuthServiceTest {
         mvc.perform(post("/api/v1/auth/forgot-password/request").contentType("application/json")
                         .content("{\"identifier\":\"+84912345678\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.delivery").value("DEMO_RESPONSE"))
-                .andExpect(jsonPath("$.data.demoOtp").value("012345"));
+                .andExpect(jsonPath("$.data.delivery").doesNotExist());
+        verify(otp, times(1)).issue(user.id, "DEMO_PASSWORD_RESET", user.id);
         verifyNoInteractions(otpDelivery, outbox);
     }
 
@@ -267,7 +264,8 @@ class AuthServiceTest {
         assertThrows(BusinessException.class, () -> service.forgotVerify(request));
         var key = ArgumentCaptor.forClass(String.class);
         verify(resetTokens).set(key.capture(), eq("demo:" + user.id), eq(Duration.ofMinutes(10)));
-        when(resetTokens.getAndDelete(key.getValue())).thenReturn("demo:" + user.id).thenReturn(null);
+        when(resetTokens.get(key.getValue())).thenReturn("demo:" + user.id).thenReturn(null);
+        when(resetTokens.getAndDelete(key.getValue())).thenReturn("demo:" + user.id);
 
         var reset = new ForgotPasswordResetRequest(token, "NewPassword123!");
         service.forgotReset(reset);
@@ -337,7 +335,7 @@ class AuthServiceTest {
         user.firebasePhoneUid = "linked";
         when(users.lockById(user.id)).thenReturn(Optional.of(user));
         when(redis.opsForValue()).thenReturn(resetTokens);
-        when(resetTokens.getAndDelete(anyString())).thenReturn("demo:" + user.id);
+        when(resetTokens.get(anyString())).thenReturn("demo:" + user.id);
         assertEquals("RESET_TOKEN_INVALID", assertThrows(BusinessException.class,
                 () -> service.forgotReset(new ForgotPasswordResetRequest("token", "NewPassword123!"))).code());
         assertEquals("old-hash", user.passwordHash);
@@ -365,6 +363,7 @@ class AuthServiceTest {
         var token = service.forgotVerify(new ForgotPasswordVerifyRequest(user.email, "012345"));
         verify(otp).verifyLocked(challenge, "PASSWORD_RESET", user.id, "012345");
         verify(resetTokens).set(startsWith("pwdreset:"), eq(user.id.toString()), eq(Duration.ofMinutes(10)));
+        when(resetTokens.get(anyString())).thenReturn(user.id.toString());
         when(resetTokens.getAndDelete(anyString())).thenReturn(user.id.toString());
         when(users.lockById(user.id)).thenReturn(Optional.of(user));
         service.forgotReset(new ForgotPasswordResetRequest(token, "NewPassword123!"));
@@ -372,9 +371,46 @@ class AuthServiceTest {
     }
 
     @Test
+    void changeRequiresCorrectCurrentAndDifferentStrongPassword() {
+        var user = new User(UUID.randomUUID(), "test@example.com", null, "old-hash", "Test");
+        when(users.lockById(user.id)).thenReturn(Optional.of(user));
+        when(passwords.matches(anyString(), eq("old-hash")))
+                .thenAnswer(call -> "Current1!".equals(call.getArgument(0)));
+        assertEquals("WEAK_PASSWORD", assertThrows(BusinessException.class, () -> service.changePassword(
+                user.id, new ChangePasswordRequest("Current1!", "weakpass"))).code());
+        assertEquals("INVALID_CREDENTIALS", assertThrows(BusinessException.class, () -> service.changePassword(
+                user.id, new ChangePasswordRequest("wrong", "Current1!"))).code());
+        assertEquals("PASSWORD_REUSED", assertThrows(BusinessException.class, () -> service.changePassword(
+                user.id, new ChangePasswordRequest("Current1!", "Current1!"))).code());
+        assertEquals("old-hash", user.passwordHash);
+        service.changePassword(user.id, new ChangePasswordRequest("Current1!", "Another2!"));
+        assertEquals("password-hash", user.passwordHash);
+    }
+
+    @Test
+    void resetCanRetryAfterPolicyErrorsButCannotUseAnExpiredGrant() {
+        var user = new User(UUID.randomUUID(), "test@example.com", null, "old-hash", "Test");
+        when(users.lockById(user.id)).thenReturn(Optional.of(user));
+        when(redis.opsForValue()).thenReturn(resetTokens);
+        when(resetTokens.get(anyString())).thenReturn(user.id.toString());
+        when(passwords.matches(anyString(), eq("old-hash")))
+                .thenAnswer(call -> "Current1!".equals(call.getArgument(0)));
+        assertEquals("WEAK_PASSWORD", assertThrows(BusinessException.class, () -> service.forgotReset(
+                new ForgotPasswordResetRequest("token", "weakpass"))).code());
+        assertEquals("PASSWORD_REUSED", assertThrows(BusinessException.class, () -> service.forgotReset(
+                new ForgotPasswordResetRequest("token", "Current1!"))).code());
+        verify(resetTokens, never()).getAndDelete(anyString());
+        when(resetTokens.getAndDelete(anyString())).thenReturn(null);
+        assertEquals("RESET_TOKEN_INVALID", assertThrows(BusinessException.class, () -> service.forgotReset(
+                new ForgotPasswordResetRequest("token", "Another2!"))).code());
+        assertEquals("old-hash", user.passwordHash);
+        verifyNoInteractions(refreshTokens);
+    }
+
+    @Test
     void rejectsRetiredResetTokenBeforeLoadingUser() {
         when(redis.opsForValue()).thenReturn(resetTokens);
-        when(resetTokens.getAndDelete(anyString())).thenReturn("firebase:" + UUID.randomUUID() + ":old");
+        when(resetTokens.get(anyString())).thenReturn("firebase:" + UUID.randomUUID() + ":old");
         assertThrows(BusinessException.class, () -> service.forgotReset(
                 new ForgotPasswordResetRequest("old-token", "NewPassword123!")));
         verifyNoInteractions(users, passwords);
